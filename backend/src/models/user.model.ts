@@ -1,0 +1,58 @@
+import mongoose, { Document, Schema } from 'mongoose';
+import bcrypt from 'bcryptjs';
+
+export type UserRole = 'admin' | 'doctor' | 'patient' | 'staff';
+
+export interface IUser extends Document {
+  email: string;
+  password: string;
+  role: UserRole;
+  firstName: string;
+  lastName: string;
+  phone?: string;
+  avatar?: string;
+  isActive: boolean;
+  lastLogin?: Date;
+  mustChangePassword: boolean;
+  roleRef?: mongoose.Types.ObjectId;
+  fullName: string;
+  comparePassword(candidate: string): Promise<boolean>;
+}
+
+const userSchema = new Schema<IUser>(
+  {
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    password: { type: String, required: true, minlength: 8, select: false },
+    role: { type: String, enum: ['admin', 'doctor', 'patient', 'staff'], required: true },
+    firstName: { type: String, required: true, trim: true },
+    lastName: { type: String, required: true, trim: true },
+    phone: { type: String, trim: true },
+    avatar: String,
+    isActive: { type: Boolean, default: true },
+    lastLogin: Date,
+    mustChangePassword: { type: Boolean, default: false },
+    roleRef: { type: Schema.Types.ObjectId, ref: 'Role' },
+  },
+  { timestamps: true }
+);
+
+userSchema.virtual('fullName').get(function () {
+  return `${this.firstName} ${this.lastName}`;
+});
+
+userSchema.pre('save', async function (next) {
+  if (!this.isModified('password')) return next();
+  this.password = await bcrypt.hash(this.password, 12);
+  next();
+});
+
+userSchema.methods.comparePassword = function (candidate: string) {
+  return bcrypt.compare(candidate, this.password);
+};
+
+userSchema.set('toJSON', {
+  virtuals: true,
+  transform: (_, ret) => { delete ret.password; return ret; },
+});
+
+export const User = mongoose.model<IUser>('User', userSchema);

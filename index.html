@@ -1,0 +1,2988 @@
+﻿<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8"/>
+<title>MediCare 360 — Plateforme SaaS médicale</title>
+<meta name="viewport" content="width=1440"/>
+<link rel="stylesheet" href="styles.css"/>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&family=Instrument+Serif&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Bricolage+Grotesque:wght@400;500;600;700;800&family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesque:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" crossorigin="anonymous"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+
+// tweaks-panel.jsx
+// Reusable Tweaks shell + form-control helpers.
+//
+// Owns the host protocol (listens for __activate_edit_mode / __deactivate_edit_mode,
+// posts __edit_mode_available / __edit_mode_set_keys / __edit_mode_dismissed) so
+// individual prototypes don't re-roll it. Ships a consistent set of controls so you
+// don't hand-draw <input type="range">, segmented radios, steppers, etc.
+//
+// Usage (in an HTML file that loads React + Babel):
+//
+//   const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/{
+//     "primaryColor": "#D97757",
+//     "fontSize": 16,
+//     "density": "regular",
+//     "dark": false
+//   }/*EDITMODE-END*/;
+//
+//   function App() {
+//     const [t, setTweak] = useTweaks(TWEAK_DEFAULTS);
+//     return (
+//       <div style={{ fontSize: t.fontSize, color: t.primaryColor }}>
+//         Hello
+//         <TweaksPanel>
+//           <TweakSection label="Typography" />
+//           <TweakSlider label="Font size" value={t.fontSize} min={10} max={32} unit="px"
+//                        onChange={(v) => setTweak('fontSize', v)} />
+//           <TweakRadio  label="Density" value={t.density}
+//                        options={['compact', 'regular', 'comfy']}
+//                        onChange={(v) => setTweak('density', v)} />
+//           <TweakSection label="Theme" />
+//           <TweakColor  label="Primary" value={t.primaryColor}
+//                        onChange={(v) => setTweak('primaryColor', v)} />
+//           <TweakToggle label="Dark mode" value={t.dark}
+//                        onChange={(v) => setTweak('dark', v)} />
+//         </TweaksPanel>
+//       </div>
+//     );
+//   }
+//
+// ─────────────────────────────────────────────────────────────────────────────
+
+const __TWEAKS_STYLE = `
+  .twk-panel{position:fixed;right:16px;bottom:16px;z-index:2147483646;width:280px;
+    max-height:calc(100vh - 32px);display:flex;flex-direction:column;
+    background:rgba(250,249,247,.78);color:#29261b;
+    -webkit-backdrop-filter:blur(24px) saturate(160%);backdrop-filter:blur(24px) saturate(160%);
+    border:.5px solid rgba(255,255,255,.6);border-radius:14px;
+    box-shadow:0 1px 0 rgba(255,255,255,.5) inset,0 12px 40px rgba(0,0,0,.18);
+    font:11.5px/1.4 ui-sans-serif,system-ui,-apple-system,sans-serif;overflow:hidden}
+  .twk-hd{display:flex;align-items:center;justify-content:space-between;
+    padding:10px 8px 10px 14px;cursor:move;user-select:none}
+  .twk-hd b{font-size:12px;font-weight:600;letter-spacing:.01em}
+  .twk-x{appearance:none;border:0;background:transparent;color:rgba(41,38,27,.55);
+    width:22px;height:22px;border-radius:6px;cursor:default;font-size:13px;line-height:1}
+  .twk-x:hover{background:rgba(0,0,0,.06);color:#29261b}
+  .twk-body{padding:2px 14px 14px;display:flex;flex-direction:column;gap:10px;
+    overflow-y:auto;overflow-x:hidden;min-height:0;
+    scrollbar-width:thin;scrollbar-color:rgba(0,0,0,.15) transparent}
+  .twk-body::-webkit-scrollbar{width:8px}
+  .twk-body::-webkit-scrollbar-track{background:transparent;margin:2px}
+  .twk-body::-webkit-scrollbar-thumb{background:rgba(0,0,0,.15);border-radius:4px;
+    border:2px solid transparent;background-clip:content-box}
+  .twk-body::-webkit-scrollbar-thumb:hover{background:rgba(0,0,0,.25);
+    border:2px solid transparent;background-clip:content-box}
+  .twk-row{display:flex;flex-direction:column;gap:5px}
+  .twk-row-h{flex-direction:row;align-items:center;justify-content:space-between;gap:10px}
+  .twk-lbl{display:flex;justify-content:space-between;align-items:baseline;
+    color:rgba(41,38,27,.72)}
+  .twk-lbl>span:first-child{font-weight:500}
+  .twk-val{color:rgba(41,38,27,.5);font-variant-numeric:tabular-nums}
+
+  .twk-sect{font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
+    color:rgba(41,38,27,.45);padding:10px 0 0}
+  .twk-sect:first-child{padding-top:0}
+
+  .twk-field{appearance:none;width:100%;height:26px;padding:0 8px;
+    border:.5px solid rgba(0,0,0,.1);border-radius:7px;
+    background:rgba(255,255,255,.6);color:inherit;font:inherit;outline:none}
+  .twk-field:focus{border-color:rgba(0,0,0,.25);background:rgba(255,255,255,.85)}
+  select.twk-field{padding-right:22px;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path fill='rgba(0,0,0,.5)' d='M0 0h10L5 6z'/></svg>");
+    background-repeat:no-repeat;background-position:right 8px center}
+
+  .twk-slider{appearance:none;-webkit-appearance:none;width:100%;height:4px;margin:6px 0;
+    border-radius:999px;background:rgba(0,0,0,.12);outline:none}
+  .twk-slider::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;
+    width:14px;height:14px;border-radius:50%;background:#fff;
+    border:.5px solid rgba(0,0,0,.12);box-shadow:0 1px 3px rgba(0,0,0,.2);cursor:default}
+  .twk-slider::-moz-range-thumb{width:14px;height:14px;border-radius:50%;
+    background:#fff;border:.5px solid rgba(0,0,0,.12);box-shadow:0 1px 3px rgba(0,0,0,.2);cursor:default}
+
+  .twk-seg{position:relative;display:flex;padding:2px;border-radius:8px;
+    background:rgba(0,0,0,.06);user-select:none}
+  .twk-seg-thumb{position:absolute;top:2px;bottom:2px;border-radius:6px;
+    background:rgba(255,255,255,.9);box-shadow:0 1px 2px rgba(0,0,0,.12);
+    transition:left .15s cubic-bezier(.3,.7,.4,1),width .15s}
+  .twk-seg.dragging .twk-seg-thumb{transition:none}
+  .twk-seg button{appearance:none;position:relative;z-index:1;flex:1;border:0;
+    background:transparent;color:inherit;font:inherit;font-weight:500;min-height:22px;
+    border-radius:6px;cursor:default;padding:4px 6px;line-height:1.2;
+    overflow-wrap:anywhere}
+
+  .twk-toggle{position:relative;width:32px;height:18px;border:0;border-radius:999px;
+    background:rgba(0,0,0,.15);transition:background .15s;cursor:default;padding:0}
+  .twk-toggle[data-on="1"]{background:#34c759}
+  .twk-toggle i{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;
+    background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+  .twk-toggle[data-on="1"] i{transform:translateX(14px)}
+
+  .twk-num{display:flex;align-items:center;height:26px;padding:0 0 0 8px;
+    border:.5px solid rgba(0,0,0,.1);border-radius:7px;background:rgba(255,255,255,.6)}
+  .twk-num-lbl{font-weight:500;color:rgba(41,38,27,.6);cursor:ew-resize;
+    user-select:none;padding-right:8px}
+  .twk-num input{flex:1;min-width:0;height:100%;border:0;background:transparent;
+    font:inherit;font-variant-numeric:tabular-nums;text-align:right;padding:0 8px 0 0;
+    outline:none;color:inherit;-moz-appearance:textfield}
+  .twk-num input::-webkit-inner-spin-button,.twk-num input::-webkit-outer-spin-button{
+    -webkit-appearance:none;margin:0}
+  .twk-num-unit{padding-right:8px;color:rgba(41,38,27,.45)}
+
+  .twk-btn{appearance:none;height:26px;padding:0 12px;border:0;border-radius:7px;
+    background:rgba(0,0,0,.78);color:#fff;font:inherit;font-weight:500;cursor:default}
+  .twk-btn:hover{background:rgba(0,0,0,.88)}
+  .twk-btn.secondary{background:rgba(0,0,0,.06);color:inherit}
+  .twk-btn.secondary:hover{background:rgba(0,0,0,.1)}
+
+  .twk-swatch{appearance:none;-webkit-appearance:none;width:56px;height:22px;
+    border:.5px solid rgba(0,0,0,.1);border-radius:6px;padding:0;cursor:default;
+    background:transparent;flex-shrink:0}
+  .twk-swatch::-webkit-color-swatch-wrapper{padding:0}
+  .twk-swatch::-webkit-color-swatch{border:0;border-radius:5.5px}
+  .twk-swatch::-moz-color-swatch{border:0;border-radius:5.5px}
+`;
+
+// ── useTweaks ───────────────────────────────────────────────────────────────
+// Single source of truth for tweak values. setTweak persists via the host
+// (__edit_mode_set_keys → host rewrites the EDITMODE block on disk).
+function useTweaks(defaults) {
+  const [values, setValues] = React.useState(defaults);
+  // Accepts either setTweak('key', value) or setTweak({ key: value, ... }) so a
+  // useState-style call doesn't write a "[object Object]" key into the persisted
+  // JSON block.
+  const setTweak = React.useCallback((keyOrEdits, val) => {
+    const edits = typeof keyOrEdits === 'object' && keyOrEdits !== null
+      ? keyOrEdits : { [keyOrEdits]: val };
+    setValues((prev) => ({ ...prev, ...edits }));
+    window.parent.postMessage({ type: '__edit_mode_set_keys', edits }, '*');
+  }, []);
+  return [values, setTweak];
+}
+
+// ── TweaksPanel ─────────────────────────────────────────────────────────────
+// Floating shell. Registers the protocol listener BEFORE announcing
+// availability — if the announce ran first, the host's activate could land
+// before our handler exists and the toolbar toggle would silently no-op.
+// The close button posts __edit_mode_dismissed so the host's toolbar toggle
+// flips off in lockstep; the host echoes __deactivate_edit_mode back which
+// is what actually hides the panel.
+function TweaksPanel({ title = 'Tweaks', children }) {
+  const [open, setOpen] = React.useState(true);
+  const dragRef = React.useRef(null);
+  const offsetRef = React.useRef({ x: 16, y: 16 });
+  const PAD = 16;
+
+  const clampToViewport = React.useCallback(() => {
+    const panel = dragRef.current;
+    if (!panel) return;
+    const w = panel.offsetWidth, h = panel.offsetHeight;
+    const maxRight = Math.max(PAD, window.innerWidth - w - PAD);
+    const maxBottom = Math.max(PAD, window.innerHeight - h - PAD);
+    offsetRef.current = {
+      x: Math.min(maxRight, Math.max(PAD, offsetRef.current.x)),
+      y: Math.min(maxBottom, Math.max(PAD, offsetRef.current.y)),
+    };
+    panel.style.right = offsetRef.current.x + 'px';
+    panel.style.bottom = offsetRef.current.y + 'px';
+  }, []);
+
+  React.useEffect(() => {
+    if (!open) return;
+    clampToViewport();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', clampToViewport);
+      return () => window.removeEventListener('resize', clampToViewport);
+    }
+    const ro = new ResizeObserver(clampToViewport);
+    ro.observe(document.documentElement);
+    return () => ro.disconnect();
+  }, [open, clampToViewport]);
+
+  React.useEffect(() => {
+    const onMsg = (e) => {
+      const t = e?.data?.type;
+      if (t === '__activate_edit_mode') setOpen(true);
+      else if (t === '__deactivate_edit_mode') setOpen(false);
+    };
+    window.addEventListener('message', onMsg);
+    window.parent.postMessage({ type: '__edit_mode_available' }, '*');
+    return () => window.removeEventListener('message', onMsg);
+  }, []);
+
+  const dismiss = () => {
+    setOpen(false);
+    window.parent.postMessage({ type: '__edit_mode_dismissed' }, '*');
+  };
+
+  const onDragStart = (e) => {
+    const panel = dragRef.current;
+    if (!panel) return;
+    const r = panel.getBoundingClientRect();
+    const sx = e.clientX, sy = e.clientY;
+    const startRight = window.innerWidth - r.right;
+    const startBottom = window.innerHeight - r.bottom;
+    const move = (ev) => {
+      offsetRef.current = {
+        x: startRight - (ev.clientX - sx),
+        y: startBottom - (ev.clientY - sy),
+      };
+      clampToViewport();
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
+
+  if (!open) return null;
+  return (
+    <>
+      <style>{__TWEAKS_STYLE}</style>
+      <div ref={dragRef} className="twk-panel" data-noncommentable=""
+           style={{ right: offsetRef.current.x, bottom: offsetRef.current.y }}>
+        <div className="twk-hd" onMouseDown={onDragStart}>
+          <b>{title}</b>
+          <button className="twk-x" aria-label="Close tweaks"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={dismiss}>✕</button>
+        </div>
+        <div className="twk-body">{children}</div>
+      </div>
+    </>
+  );
+}
+
+// ── Layout helpers ──────────────────────────────────────────────────────────
+
+function TweakSection({ label, children }) {
+  return (
+    <>
+      <div className="twk-sect">{label}</div>
+      {children}
+    </>
+  );
+}
+
+function TweakRow({ label, value, children, inline = false }) {
+  return (
+    <div className={inline ? 'twk-row twk-row-h' : 'twk-row'}>
+      <div className="twk-lbl">
+        <span>{label}</span>
+        {value != null && <span className="twk-val">{value}</span>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// ── Controls ────────────────────────────────────────────────────────────────
+
+function TweakSlider({ label, value, min = 0, max = 100, step = 1, unit = '', onChange }) {
+  return (
+    <TweakRow label={label} value={`${value}${unit}`}>
+      <input type="range" className="twk-slider" min={min} max={max} step={step}
+             value={value} onChange={(e) => onChange(Number(e.target.value))} />
+    </TweakRow>
+  );
+}
+
+function TweakToggle({ label, value, onChange }) {
+  return (
+    <div className="twk-row twk-row-h">
+      <div className="twk-lbl"><span>{label}</span></div>
+      <button type="button" className="twk-toggle" data-on={value ? '1' : '0'}
+              role="switch" aria-checked={!!value}
+              onClick={() => onChange(!value)}><i /></button>
+    </div>
+  );
+}
+
+function TweakRadio({ label, value, options, onChange }) {
+  const trackRef = React.useRef(null);
+  const [dragging, setDragging] = React.useState(true);
+  const opts = options.map((o) => (typeof o === 'object' ? o : { value: o, label: o }));
+  const idx = Math.max(0, opts.findIndex((o) => o.value === value));
+  const n = opts.length;
+
+  // The active value is read by pointer-move handlers attached for the lifetime
+  // of a drag — ref it so a stale closure doesn't fire onChange for every move.
+  const valueRef = React.useRef(value);
+  valueRef.current = value;
+
+  const segAt = (clientX) => {
+    const r = trackRef.current.getBoundingClientRect();
+    const inner = r.width - 4;
+    const i = Math.floor(((clientX - r.left - 2) / inner) * n);
+    return opts[Math.max(0, Math.min(n - 1, i))].value;
+  };
+
+  const onPointerDown = (e) => {
+    setDragging(true);
+    const v0 = segAt(e.clientX);
+    if (v0 !== valueRef.current) onChange(v0);
+    const move = (ev) => {
+      if (!trackRef.current) return;
+      const v = segAt(ev.clientX);
+      if (v !== valueRef.current) onChange(v);
+    };
+    const up = () => {
+      setDragging(false);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  return (
+    <TweakRow label={label}>
+      <div ref={trackRef} role="radiogroup" onPointerDown={onPointerDown}
+           className={dragging ? 'twk-seg dragging' : 'twk-seg'}>
+        <div className="twk-seg-thumb"
+             style={{ left: `calc(2px + ${idx} * (100% - 4px) / ${n})`,
+                      width: `calc((100% - 4px) / ${n})` }} />
+        {opts.map((o) => (
+          <button key={o.value} type="button" role="radio" aria-checked={o.value === value}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </TweakRow>
+  );
+}
+
+function TweakSelect({ label, value, options, onChange }) {
+  return (
+    <TweakRow label={label}>
+      <select className="twk-field" value={value} onChange={(e) => onChange(e.target.value)}>
+        {options.map((o) => {
+          const v = typeof o === 'object' ? o.value : o;
+          const l = typeof o === 'object' ? o.label : o;
+          return <option key={v} value={v}>{l}</option>;
+        })}
+      </select>
+    </TweakRow>
+  );
+}
+
+function TweakText({ label, value, placeholder, onChange }) {
+  return (
+    <TweakRow label={label}>
+      <input className="twk-field" type="text" value={value} placeholder={placeholder}
+             onChange={(e) => onChange(e.target.value)} />
+    </TweakRow>
+  );
+}
+
+function TweakNumber({ label, value, min, max, step = 1, unit = '', onChange }) {
+  const clamp = (n) => {
+    if (min != null && n < min) return min;
+    if (max != null && n > max) return max;
+    return n;
+  };
+  const startRef = React.useRef({ x: 0, val: 0 });
+  const onScrubStart = (e) => {
+    e.preventDefault();
+    startRef.current = { x: e.clientX, val: value };
+    const decimals = (String(step).split('.')[1] || '').length;
+    const move = (ev) => {
+      const dx = ev.clientX - startRef.current.x;
+      const raw = startRef.current.val + dx * step;
+      const snapped = Math.round(raw / step) * step;
+      onChange(clamp(Number(snapped.toFixed(decimals))));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  return (
+    <div className="twk-num">
+      <span className="twk-num-lbl" onPointerDown={onScrubStart}>{label}</span>
+      <input type="number" value={value} min={min} max={max} step={step}
+             onChange={(e) => onChange(clamp(Number(e.target.value)))} />
+      {unit && <span className="twk-num-unit">{unit}</span>}
+    </div>
+  );
+}
+
+function TweakColor({ label, value, onChange }) {
+  return (
+    <div className="twk-row twk-row-h">
+      <div className="twk-lbl"><span>{label}</span></div>
+      <input type="color" className="twk-swatch" value={value}
+             onChange={(e) => onChange(e.target.value)} />
+    </div>
+  );
+}
+
+function TweakButton({ label, onClick, secondary = false }) {
+  return (
+    <button type="button" className={secondary ? 'twk-btn secondary' : 'twk-btn'}
+            onClick={onClick}>{label}</button>
+  );
+}
+
+Object.assign(window, {
+  useTweaks, TweaksPanel, TweakSection, TweakRow,
+  TweakSlider, TweakToggle, TweakRadio, TweakSelect,
+  TweakText, TweakNumber, TweakColor, TweakButton,
+});
+
+</script>
+
+<script type="text/babel" data-presets="react">
+/* Icons — line/duotone consistent set, never mixed */
+const Icon = ({ name, size = 20, color = 'currentColor', strokeWidth = 1.75, style = {} }) => {
+  const props = {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+    stroke: color, strokeWidth, strokeLinecap: 'round', strokeLinejoin: 'round', style
+  };
+  const paths = {
+    'calendar': <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></>,
+    'home': <><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 001 1h4v-6h4v6h4a1 1 0 001-1V9.5"/></>,
+    'users': <><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-6 7-6s7 2.5 7 6"/><path d="M16 4a3.5 3.5 0 010 7"/><path d="M22 20c0-3-2-5-5-5.5"/></>,
+    'user': <><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-7 8-7s8 3 8 7"/></>,
+    'stethoscope': <><path d="M6 3v6a4 4 0 008 0V3"/><path d="M10 14v3a4 4 0 008 0v-2"/><circle cx="18" cy="13" r="2"/><path d="M5 3h2M13 3h2"/></>,
+    'pill': <><rect x="2" y="9" width="20" height="6" rx="3" transform="rotate(-30 12 12)"/><path d="M8.5 7.5l7 7" /></>,
+    'activity': <><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></>,
+    'chart-bar': <><rect x="3" y="13" width="4" height="8" rx="1"/><rect x="10" y="8" width="4" height="13" rx="1"/><rect x="17" y="3" width="4" height="18" rx="1"/></>,
+    'wallet': <><path d="M3 7a2 2 0 012-2h12a2 2 0 012 2v2"/><path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2v-7H7a2 2 0 110-4"/><circle cx="17" cy="14" r="1.2" fill="currentColor"/></>,
+    'box': <><path d="M3 7l9-4 9 4M3 7v10l9 4 9-4V7M3 7l9 4 9-4M12 11v10"/></>,
+    'video': <><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M22 8l-6 4 6 4z"/></>,
+    'message': <><path d="M21 12c0 4.4-4 8-9 8a9.7 9.7 0 01-3.5-.6L3 21l1.6-4A7.7 7.7 0 013 12c0-4.4 4-8 9-8s9 3.6 9 8z"/></>,
+    'bell': <><path d="M6 9a6 6 0 0112 0c0 5 2 6 2 6H4s2-1 2-6"/><path d="M10 19a2 2 0 004 0"/></>,
+    'search': <><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></>,
+    'plus': <path d="M12 5v14M5 12h14"/>,
+    'check': <path d="M5 12l5 5L20 7"/>,
+    'check-circle': <><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></>,
+    'x': <path d="M6 6l12 12M6 18L18 6"/>,
+    'x-circle': <><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></>,
+    'arrow-right': <path d="M5 12h14M13 5l7 7-7 7"/>,
+    'arrow-left': <path d="M19 12H5M11 5l-7 7 7 7"/>,
+    'arrow-up-right': <path d="M7 17L17 7M8 7h9v9"/>,
+    'chevron-down': <path d="M6 9l6 6 6-6"/>,
+    'chevron-right': <path d="M9 6l6 6-6 6"/>,
+    'chevron-left': <path d="M15 6l-6 6 6 6"/>,
+    'menu': <path d="M4 7h16M4 12h16M4 17h16"/>,
+    'settings': <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33h0a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v0a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></>,
+    'logout': <><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></>,
+    'phone': <path d="M22 16.9v3a2 2 0 01-2.2 2 19.8 19.8 0 01-8.6-3 19.5 19.5 0 01-6-6 19.8 19.8 0 01-3-8.7A2 2 0 014.1 2h3a2 2 0 012 1.7c.1 1 .3 1.8.6 2.7a2 2 0 01-.5 2.1L8 9.6a16 16 0 006 6l1.1-1.1a2 2 0 012.1-.5c.9.3 1.8.5 2.7.6a2 2 0 011.7 2z"/>,
+    'map-pin': <><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></>,
+    'mail': <><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 6l10 7L22 6"/></>,
+    'clock': <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
+    'heart': <path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 000-7.78z"/>,
+    'shield': <><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></>,
+    'file': <><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h6"/></>,
+    'folder': <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>,
+    'flask': <><path d="M9 3v6L4 19a2 2 0 002 3h12a2 2 0 002-3l-5-10V3"/><path d="M8 3h8M7 14h10"/></>,
+    'syringe': <><path d="M18 2l4 4M15 5l4 4M11 9l4 4M9 11l-7 7v4h4l7-7"/></>,
+    'qr': <><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><path d="M15 15h2v2M21 15v2M15 19v2M19 21h2M21 17v2"/></>,
+    'mic': <><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></>,
+    'mic-off': <><path d="M9 9v3a3 3 0 005.1 2M15 11V6a3 3 0 00-5.7-1.3M5 11a7 7 0 0011 5.7M3 3l18 18M12 18v3"/></>,
+    'camera': <><path d="M2 8a2 2 0 012-2h3l2-2h6l2 2h3a2 2 0 012 2v10a2 2 0 01-2 2H4a2 2 0 01-2-2z"/><circle cx="12" cy="13" r="4"/></>,
+    'download': <><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></>,
+    'filter': <path d="M3 4h18l-7 9v6l-4-2v-4z"/>,
+    'sliders': <><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></>,
+    'more-h': <><circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/></>,
+    'more-v': <><circle cx="12" cy="5" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="19" r="1.5" fill="currentColor"/></>,
+    'edit': <><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.1 2.1 0 013 3L12 15l-4 1 1-4z"/></>,
+    'trash': <><path d="M3 6h18M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></>,
+    'alert': <><path d="M10.3 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.7 3.86a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/></>,
+    'info': <><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></>,
+    'cross-medical': <><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></>,
+    'star': <path d="M12 2l3.1 6.3L22 9.3l-5 4.9 1.2 6.8L12 17.8l-6.2 3.2L7 14.2 2 9.3l6.9-1z"/>,
+    'play': <path d="M6 4l14 8-14 8z"/>,
+    'globe': <><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></>,
+    'wifi-off': <><path d="M3 3l18 18M9 17a3 3 0 016 0M5 13a8 8 0 0112-1.5M2 8.8A14 14 0 0119 8M22 8a14 14 0 00-3-2"/></>,
+    'building': <><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 8h.01M15 8h.01M9 12h.01M15 12h.01M9 16h.01M15 16h.01M10 21v-3h4v3"/></>,
+    'department-cardio': <><path d="M12 21s-7-4.5-7-10a5 5 0 019-3 5 5 0 019 3c0 5.5-7 10-7 10z"/><path d="M3 12h4l1.5-3 3 6 1.5-3h8" stroke="currentColor"/></>,
+    'department-pediatric': <><circle cx="12" cy="9" r="5"/><path d="M5 21v-2a4 4 0 014-4h6a4 4 0 014 4v2M9 9h.01M15 9h.01M9.5 11.5a3 3 0 005 0"/></>,
+    'department-neuro': <><path d="M9 4a3 3 0 013 3 3 3 0 013-3 3 3 0 013 3v3a3 3 0 010 6v3a3 3 0 01-3 3 3 3 0 01-3-3 3 3 0 01-3 3 3 3 0 01-3-3v-3a3 3 0 010-6V7a3 3 0 013-3z"/></>,
+    'department-ortho': <><path d="M5 5l4 4-1 1 6 6 1-1 4 4-2 2-4-4 1-1-6-6-1 1-4-4z"/></>,
+    'department-gyno': <><circle cx="12" cy="9" r="5"/><path d="M12 14v7M9 18h6"/></>,
+    'department-general': <><circle cx="12" cy="12" r="9"/><path d="M12 7v10M7 12h10"/></>,
+  };
+  return <svg {...props}>{paths[name] || paths['info']}</svg>;
+};
+
+window.Icon = Icon;
+</script>
+
+<script type="text/babel" data-presets="react">
+/* === Shared UI primitives === */
+
+const Logo = ({ size = 32, color = 'var(--primary-700)', accent = 'var(--accent)' }) => (
+  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+    <svg width={size} height={size} viewBox="0 0 40 40" fill="none">
+      <circle cx="20" cy="20" r="18" stroke={color} strokeWidth="2.5" fill="white"/>
+      <circle cx="20" cy="20" r="14" fill={color} opacity="0.08"/>
+      <path d="M16 10h8v6h6v8h-6v6h-8v-6h-6v-8h6z" fill={color}/>
+      <circle cx="30" cy="10" r="3.5" fill={accent}/>
+    </svg>
+    <div style={{ fontWeight: 800, fontSize: 18, color: color, letterSpacing: '-0.02em', lineHeight: 1 }}>
+      MediCare<span style={{ color: accent, fontWeight: 800 }}>360</span>
+    </div>
+  </div>
+);
+
+/* === Button === */
+const Button = ({ children, variant = 'primary', size = 'md', icon, iconRight, onClick, disabled, loading, fullWidth, as = 'button', style = {}, ...props }) => {
+  const base = {
+    display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+    fontFamily: 'inherit', fontWeight: 600, letterSpacing: '-0.005em',
+    transition: 'all 0.15s ease', cursor: disabled ? 'not-allowed' : 'pointer',
+    border: '1px solid transparent', whiteSpace: 'nowrap',
+    width: fullWidth ? '100%' : 'auto', opacity: disabled ? 0.5 : 1,
+  };
+  const sizes = {
+    xs: { height: 28, padding: '0 10px', fontSize: 12, borderRadius: 8 },
+    sm: { height: 34, padding: '0 14px', fontSize: 13, borderRadius: 10 },
+    md: { height: 42, padding: '0 18px', fontSize: 14, borderRadius: 12 },
+    lg: { height: 52, padding: '0 24px', fontSize: 15, borderRadius: 14 },
+    xl: { height: 60, padding: '0 30px', fontSize: 16, borderRadius: 16 },
+  };
+  const variants = {
+    primary: { background: 'var(--primary-700)', color: 'white', boxShadow: 'var(--shadow-glow-primary)' },
+    accent: { background: 'var(--accent)', color: 'white', boxShadow: 'var(--shadow-glow-teal)' },
+    secondary: { background: 'white', color: 'var(--primary-700)', borderColor: 'var(--neutral-200)', boxShadow: 'var(--shadow-xs)' },
+    ghost: { background: 'transparent', color: 'var(--neutral-700)' },
+    soft: { background: 'var(--primary-50)', color: 'var(--primary-700)' },
+    danger: { background: 'var(--danger-600)', color: 'white' },
+    'icon-only': { background: 'transparent', color: 'var(--neutral-600)' },
+  };
+  const Comp = as;
+  return (
+    <Comp
+      onClick={disabled ? undefined : onClick}
+      disabled={disabled}
+      style={{ ...base, ...sizes[size], ...variants[variant], ...style }}
+      onMouseEnter={(e) => { if (!disabled) e.currentTarget.style.transform = 'translateY(-1px)'; }}
+      onMouseLeave={(e) => { e.currentTarget.style.transform = 'translateY(0)'; }}
+      {...props}
+    >
+      {loading && <Icon name="activity" size={size === 'lg' ? 18 : 16} />}
+      {!loading && icon && <Icon name={icon} size={size === 'lg' ? 18 : size === 'sm' ? 14 : 16} />}
+      {children}
+      {!loading && iconRight && <Icon name={iconRight} size={size === 'lg' ? 18 : size === 'sm' ? 14 : 16} />}
+    </Comp>
+  );
+};
+
+/* === Badge === */
+const Badge = ({ children, tone = 'neutral', dot = false, size = 'sm', icon }) => {
+  const tones = {
+    neutral: { bg: 'var(--neutral-100)', fg: 'var(--neutral-700)', dot: 'var(--neutral-500)' },
+    primary: { bg: 'var(--primary-50)', fg: 'var(--primary-700)', dot: 'var(--primary-500)' },
+    success: { bg: 'var(--success-50)', fg: 'var(--success-700)', dot: 'var(--success-500)' },
+    warning: { bg: 'var(--warning-50)', fg: 'var(--warning-700)', dot: 'var(--warning-500)' },
+    danger: { bg: 'var(--danger-50)', fg: 'var(--danger-700)', dot: 'var(--danger-500)' },
+    teal: { bg: 'var(--teal-50)', fg: 'var(--teal-700)', dot: 'var(--teal-500)' },
+    info: { bg: 'var(--sky-100)', fg: 'var(--primary-700)', dot: 'var(--info-500)' },
+  };
+  const t = tones[tone];
+  const sizes = {
+    xs: { padding: '2px 8px', fontSize: 10.5, height: 18, borderRadius: 6 },
+    sm: { padding: '3px 10px', fontSize: 11.5, height: 22, borderRadius: 7 },
+    md: { padding: '4px 12px', fontSize: 12.5, height: 26, borderRadius: 8 },
+  };
+  return (
+    <span style={{
+      display: 'inline-flex', alignItems: 'center', gap: 5,
+      background: t.bg, color: t.fg, fontWeight: 600, lineHeight: 1,
+      ...sizes[size],
+    }}>
+      {dot && <span style={{ width: 6, height: 6, borderRadius: 999, background: t.dot }}/>}
+      {icon && <Icon name={icon} size={11} />}
+      {children}
+    </span>
+  );
+};
+
+/* Statut RDV badge */
+const RdvStatus = ({ status }) => {
+  const map = {
+    pending: { label: 'En attente', tone: 'warning' },
+    confirmed: { label: 'Confirmé', tone: 'success' },
+    cancelled: { label: 'Annulé', tone: 'neutral' },
+    completed: { label: 'Terminé', tone: 'primary' },
+    'no-show': { label: 'Absence', tone: 'danger' },
+  };
+  const m = map[status] || map.pending;
+  return <Badge tone={m.tone} dot>{m.label}</Badge>;
+};
+
+/* Avatar (initiales colorées + photo placeholder) */
+const Avatar = ({ name = 'A B', size = 36, src, status, color }) => {
+  const initials = name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
+  const palette = ['#1E40AF', '#0D9488', '#7C3AED', '#DB2777', '#DC2626', '#D97706', '#65A30D', '#0891B2'];
+  const bg = color || palette[name.charCodeAt(0) % palette.length];
+  return (
+    <div style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+      <div style={{
+        width: size, height: size, borderRadius: '50%',
+        background: src ? `url(${src}) center/cover` : `linear-gradient(135deg, ${bg}, ${bg}cc)`,
+        color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center',
+        fontWeight: 700, fontSize: size * 0.38, letterSpacing: '-0.02em',
+        boxShadow: 'inset 0 0 0 1.5px rgba(255,255,255,0.2)',
+      }}>
+        {!src && initials}
+      </div>
+      {status && (
+        <span style={{
+          position: 'absolute', bottom: 0, right: 0,
+          width: size * 0.3, height: size * 0.3, borderRadius: '50%',
+          background: status === 'online' ? 'var(--success-500)' : status === 'busy' ? 'var(--warning-500)' : 'var(--neutral-400)',
+          border: '2px solid white',
+        }}/>
+      )}
+    </div>
+  );
+};
+
+/* AvatarGroup */
+const AvatarGroup = ({ people, max = 4, size = 28 }) => {
+  const visible = people.slice(0, max);
+  const overflow = people.length - max;
+  return (
+    <div style={{ display: 'flex' }}>
+      {visible.map((p, i) => (
+        <div key={i} style={{ marginLeft: i === 0 ? 0 : -size * 0.3, border: '2px solid white', borderRadius: '50%' }}>
+          <Avatar {...p} size={size} />
+        </div>
+      ))}
+      {overflow > 0 && (
+        <div style={{
+          marginLeft: -size * 0.3, width: size, height: size, borderRadius: '50%',
+          background: 'var(--neutral-100)', border: '2px solid white',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          fontSize: size * 0.34, fontWeight: 700, color: 'var(--neutral-700)',
+        }}>+{overflow}</div>
+      )}
+    </div>
+  );
+};
+
+/* Card */
+const Card = ({ children, padding = 24, style = {}, hoverable, onClick, ...props }) => (
+  <div
+    data-card="true"
+    onClick={onClick}
+    style={{
+      background: 'white', borderRadius: 'var(--radius-lg)',
+      border: '1px solid var(--neutral-200)', boxShadow: 'var(--shadow-xs)',
+      padding, transition: 'all 0.2s ease',
+      cursor: onClick || hoverable ? 'pointer' : 'default',
+      ...style,
+    }}
+    onMouseEnter={hoverable ? (e) => {
+      e.currentTarget.style.boxShadow = 'var(--shadow-md)';
+      e.currentTarget.style.transform = 'translateY(-2px)';
+    } : undefined}
+    onMouseLeave={hoverable ? (e) => {
+      e.currentTarget.style.boxShadow = 'var(--shadow-xs)';
+      e.currentTarget.style.transform = 'translateY(0)';
+    } : undefined}
+    {...props}
+  >
+    {children}
+  </div>
+);
+
+/* Input */
+const Input = ({ label, icon, suffix, error, hint, type = 'text', size = 'md', ...props }) => {
+  const heights = { sm: 36, md: 44, lg: 52 };
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {label && <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--neutral-700)' }}>{label}</span>}
+      <div style={{
+        display: 'flex', alignItems: 'center',
+        background: 'white', border: `1px solid ${error ? 'var(--danger-500)' : 'var(--neutral-200)'}`,
+        borderRadius: 12, height: heights[size], padding: '0 14px',
+        transition: 'all 0.15s', boxShadow: 'var(--shadow-xs)',
+      }}>
+        {icon && <Icon name={icon} size={16} color="var(--neutral-500)" style={{ marginRight: 8 }}/>}
+        <input
+          type={type}
+          style={{
+            flex: 1, border: 'none', outline: 'none', background: 'transparent',
+            fontSize: 14, color: 'var(--neutral-800)', fontFamily: 'inherit',
+          }}
+          {...props}
+        />
+        {suffix && <div style={{ marginLeft: 8, color: 'var(--neutral-500)', fontSize: 13 }}>{suffix}</div>}
+      </div>
+      {hint && !error && <span style={{ fontSize: 12, color: 'var(--neutral-500)' }}>{hint}</span>}
+      {error && <span style={{ fontSize: 12, color: 'var(--danger-600)' }}>{error}</span>}
+    </label>
+  );
+};
+
+/* KPI Card */
+const KpiCard = ({ label, value, delta, deltaType = 'up', icon, sparkData, color = 'primary' }) => {
+  const colors = {
+    primary: { bg: 'var(--primary-50)', fg: 'var(--primary-700)' },
+    teal: { bg: 'var(--teal-50)', fg: 'var(--teal-700)' },
+    warning: { bg: 'var(--warning-50)', fg: 'var(--warning-700)' },
+    success: { bg: 'var(--success-50)', fg: 'var(--success-700)' },
+  };
+  const c = colors[color];
+  return (
+    <Card padding={20}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 16 }}>
+        <div style={{
+          width: 38, height: 38, borderRadius: 10,
+          background: c.bg, color: c.fg,
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+        }}>
+          <Icon name={icon} size={18} strokeWidth={2}/>
+        </div>
+        {delta && (
+          <Badge tone={deltaType === 'up' ? 'success' : 'danger'} size="xs">
+            {deltaType === 'up' ? '↑' : '↓'} {delta}
+          </Badge>
+        )}
+      </div>
+      <div style={{ fontSize: 28, fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--neutral-900)', lineHeight: 1, marginBottom: 6 }}>
+        {value}
+      </div>
+      <div style={{ fontSize: 12.5, color: 'var(--neutral-600)', fontWeight: 500 }}>{label}</div>
+      {sparkData && (
+        <div style={{ marginTop: 12, height: 28 }}>
+          <Sparkline data={sparkData} color={c.fg}/>
+        </div>
+      )}
+    </Card>
+  );
+};
+
+/* Sparkline */
+const Sparkline = ({ data, color = 'var(--primary-500)', height = 28 }) => {
+  const w = 100, h = height;
+  const max = Math.max(...data), min = Math.min(...data);
+  const range = max - min || 1;
+  const pts = data.map((v, i) => `${(i / (data.length - 1)) * w},${h - ((v - min) / range) * (h - 4) - 2}`).join(' ');
+  const area = `0,${h} ${pts} ${w},${h}`;
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" style={{ width: '100%', height: '100%' }}>
+      <polygon points={area} fill={color} opacity="0.12"/>
+      <polyline points={pts} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke"/>
+    </svg>
+  );
+};
+
+/* Toggle */
+const Toggle = ({ checked, onChange, label }) => (
+  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
+    <span
+      onClick={() => onChange?.(!checked)}
+      style={{
+        width: 38, height: 22, borderRadius: 11,
+        background: checked ? 'var(--accent)' : 'var(--neutral-300)',
+        position: 'relative', transition: 'all 0.2s',
+      }}
+    >
+      <span style={{
+        position: 'absolute', top: 2, left: checked ? 18 : 2,
+        width: 18, height: 18, borderRadius: '50%', background: 'white',
+        transition: 'left 0.2s', boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
+      }}/>
+    </span>
+    {label && <span style={{ fontSize: 13, color: 'var(--neutral-700)' }}>{label}</span>}
+  </label>
+);
+
+/* Tab strip */
+const Tabs = ({ tabs, value, onChange, variant = 'underline' }) => {
+  if (variant === 'pills') {
+    return (
+      <div style={{ display: 'inline-flex', background: 'var(--neutral-100)', padding: 4, borderRadius: 10, gap: 2 }}>
+        {tabs.map(t => (
+          <button key={t.value} onClick={() => onChange(t.value)} style={{
+            padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600,
+            background: value === t.value ? 'white' : 'transparent',
+            color: value === t.value ? 'var(--neutral-900)' : 'var(--neutral-600)',
+            boxShadow: value === t.value ? 'var(--shadow-xs)' : 'none',
+            transition: 'all 0.15s',
+          }}>{t.label}{t.count != null && <span style={{ marginLeft: 6, color: 'var(--neutral-400)' }}>{t.count}</span>}</button>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--neutral-200)' }}>
+      {tabs.map(t => (
+        <button key={t.value} onClick={() => onChange(t.value)} style={{
+          padding: '10px 14px', fontSize: 13.5, fontWeight: 600,
+          color: value === t.value ? 'var(--primary-700)' : 'var(--neutral-600)',
+          borderBottom: `2px solid ${value === t.value ? 'var(--primary-700)' : 'transparent'}`,
+          marginBottom: -1,
+        }}>{t.label}{t.count != null && <span style={{ marginLeft: 6, color: 'var(--neutral-400)', fontWeight: 500 }}>{t.count}</span>}</button>
+      ))}
+    </div>
+  );
+};
+
+/* Toast */
+const Toast = ({ message, tone = 'success', icon = 'check-circle', onClose }) => {
+  const tones = {
+    success: { bg: 'var(--success-50)', fg: 'var(--success-700)', accent: 'var(--success-500)' },
+    danger: { bg: 'var(--danger-50)', fg: 'var(--danger-700)', accent: 'var(--danger-500)' },
+    info: { bg: 'var(--primary-50)', fg: 'var(--primary-700)', accent: 'var(--primary-500)' },
+  };
+  const t = tones[tone];
+  return (
+    <div className="slide-in" style={{
+      display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px',
+      background: 'white', border: `1px solid ${t.accent}33`, borderLeft: `3px solid ${t.accent}`,
+      borderRadius: 12, boxShadow: 'var(--shadow-lg)', minWidth: 320, maxWidth: 420,
+    }}>
+      <Icon name={icon} size={18} color={t.accent}/>
+      <div style={{ flex: 1, fontSize: 13.5, color: 'var(--neutral-800)', fontWeight: 500 }}>{message}</div>
+      {onClose && <button onClick={onClose} style={{ color: 'var(--neutral-400)' }}><Icon name="x" size={16}/></button>}
+    </div>
+  );
+};
+
+/* Mini line chart */
+const LineChart = ({ data, height = 200, color = 'var(--primary-500)', accent = 'var(--accent)', labels }) => {
+  const w = 600, h = height, padL = 30, padR = 10, padT = 10, padB = 24;
+  const innerW = w - padL - padR, innerH = h - padT - padB;
+  const max = Math.max(...data.flat()) * 1.1;
+  const series = Array.isArray(data[0]) ? data : [data];
+  const colors = [color, accent];
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height }}>
+      {[0, 0.25, 0.5, 0.75, 1].map((p, i) => (
+        <g key={i}>
+          <line x1={padL} y1={padT + innerH * p} x2={w - padR} y2={padT + innerH * p} stroke="var(--neutral-100)" strokeWidth="1"/>
+          <text x={padL - 6} y={padT + innerH * p + 3} fontSize="9" fill="var(--neutral-400)" textAnchor="end" fontFamily="var(--font-mono)">
+            {Math.round(max * (1 - p))}
+          </text>
+        </g>
+      ))}
+      {labels && labels.map((l, i) => (
+        <text key={i} x={padL + (innerW / (labels.length - 1)) * i} y={h - 6} fontSize="10" fill="var(--neutral-500)" textAnchor="middle">
+          {l}
+        </text>
+      ))}
+      {series.map((s, si) => {
+        const pts = s.map((v, i) => `${padL + (innerW / (s.length - 1)) * i},${padT + innerH - (v / max) * innerH}`).join(' ');
+        const area = `${padL},${padT + innerH} ${pts} ${padL + innerW},${padT + innerH}`;
+        return (
+          <g key={si}>
+            <polygon points={area} fill={colors[si]} opacity={si === 0 ? 0.1 : 0.05}/>
+            <polyline points={pts} fill="none" stroke={colors[si]} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"/>
+            {s.map((v, i) => (
+              <circle key={i} cx={padL + (innerW / (s.length - 1)) * i} cy={padT + innerH - (v / max) * innerH} r="3" fill="white" stroke={colors[si]} strokeWidth="1.5"/>
+            ))}
+          </g>
+        );
+      })}
+    </svg>
+  );
+};
+
+/* Donut chart */
+const Donut = ({ data, size = 140, thickness = 18, centerLabel, centerValue }) => {
+  const total = data.reduce((s, d) => s + d.value, 0);
+  const r = size / 2 - thickness / 2;
+  const c = 2 * Math.PI * r;
+  let offset = 0;
+  return (
+    <div style={{ position: 'relative', width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ transform: 'rotate(-90deg)' }}>
+        <circle cx={size/2} cy={size/2} r={r} fill="none" stroke="var(--neutral-100)" strokeWidth={thickness}/>
+        {data.map((d, i) => {
+          const len = (d.value / total) * c;
+          const seg = (
+            <circle key={i} cx={size/2} cy={size/2} r={r} fill="none"
+              stroke={d.color} strokeWidth={thickness}
+              strokeDasharray={`${len} ${c}`} strokeDashoffset={-offset} strokeLinecap="butt"/>
+          );
+          offset += len + 1;
+          return seg;
+        })}
+      </svg>
+      {centerValue && (
+        <div style={{
+          position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
+          alignItems: 'center', justifyContent: 'center', textAlign: 'center',
+        }}>
+          <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em' }}>{centerValue}</div>
+          <div style={{ fontSize: 11, color: 'var(--neutral-500)', fontWeight: 500 }}>{centerLabel}</div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+Object.assign(window, { Logo, Button, Badge, RdvStatus, Avatar, AvatarGroup, Card, Input, KpiCard, Sparkline, Toggle, Tabs, Toast, LineChart, Donut });
+</script>
+
+<script type="text/babel" data-presets="react">
+/* === Screen A: Home vitrine publique === */
+
+const teamPhotos = [
+  'https://images.unsplash.com/photo-1622253692010-333f2da6031d?w=400&q=80',
+  'https://images.unsplash.com/photo-1612531386530-97286d97c2d2?w=400&q=80',
+  'https://images.unsplash.com/photo-1594824476967-48c8b964273f?w=400&q=80',
+  'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?w=400&q=80',
+];
+const heroPhoto = 'https://images.unsplash.com/photo-1666214280557-f1b5022eb634?w=900&q=85';
+
+const HomeVitrine = () => {
+  const [search, setSearch] = React.useState('');
+  const [hoveredDept, setHoveredDept] = React.useState(null);
+
+  const departments = [
+    { id: 'cardio', name: 'Cardiologie', count: '12 médecins', icon: 'department-cardio' },
+    { id: 'pediatric', name: 'Pédiatrie', count: '8 médecins', icon: 'department-pediatric' },
+    { id: 'gyno', name: 'Gynécologie', count: '6 médecins', icon: 'department-gyno' },
+    { id: 'general', name: 'Médecine générale', count: '24 médecins', icon: 'department-general' },
+    { id: 'neuro', name: 'Neurologie', count: '5 médecins', icon: 'department-neuro' },
+    { id: 'ortho', name: 'Orthopédie', count: '7 médecins', icon: 'department-ortho' },
+  ];
+
+  const doctors = [
+    { name: 'Dr. Aïssatou Diallo', spec: 'Cardiologue', exp: '15 ans', rating: 4.9, photo: teamPhotos[0] },
+    { name: 'Dr. Moussa Sow', spec: 'Pédiatre', exp: '12 ans', rating: 4.8, photo: teamPhotos[1] },
+    { name: 'Dr. Fatou Ndiaye', spec: 'Gynécologue', exp: '18 ans', rating: 5.0, photo: teamPhotos[2] },
+    { name: 'Dr. Ibrahim Touré', spec: 'Médecine générale', exp: '9 ans', rating: 4.7, photo: teamPhotos[3] },
+  ];
+
+  return (
+    <div style={{ background: 'white', minHeight: '100vh', overflowY: 'auto' }}>
+      {/* === Top bar info === */}
+      <div style={{
+        background: 'var(--primary-900)', color: 'white', padding: '8px 0',
+        fontSize: 12.5, fontWeight: 500,
+      }}>
+        <div style={{ maxWidth: 1280, margin: '0 auto', padding: '0 32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 20, alignItems: 'center' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Icon name="phone" size={12}/> +221 33 822 14 00
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Icon name="map-pin" size={12}/> Avenue Léopold Sédar Senghor, Dakar
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--teal-200)' }}>
+              <span style={{ width: 6, height: 6, borderRadius: 999, background: 'var(--teal-300)', animation: 'pulse-soft 2s infinite' }}/>
+              Urgences ouvertes 24/7
+            </span>
+            <button style={{ color: 'white', fontSize: 12.5, opacity: 0.7 }}>FR</button>
+            <span style={{ opacity: 0.3 }}>|</span>
+            <button style={{ color: 'white', fontSize: 12.5, opacity: 0.5 }}>EN</button>
+          </div>
+        </div>
+      </div>
+
+      {/* === Nav === */}
+      <nav style={{ background: 'white', borderBottom: '1px solid var(--neutral-100)', padding: '18px 0' }}>
+        <div style={{ maxWidth: 1280, margin: '0 auto', padding: '0 32px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Logo/>
+          <div style={{ display: 'flex', gap: 32, alignItems: 'center' }}>
+            {['Accueil', 'Services', 'Médecins', 'Départements', 'À propos', 'Blog'].map((l, i) => (
+              <a key={l} href="#" style={{ fontSize: 14, fontWeight: 500, color: i === 0 ? 'var(--primary-700)' : 'var(--neutral-700)', textDecoration: 'none' }}>{l}</a>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+            <Button variant="ghost" size="sm">Connexion patient</Button>
+            <Button variant="primary" size="sm" iconRight="arrow-right">Prendre RDV</Button>
+          </div>
+        </div>
+      </nav>
+
+      {/* === HERO === */}
+      <section style={{
+        position: 'relative', overflow: 'hidden',
+        background: 'linear-gradient(135deg, var(--primary-900) 0%, var(--primary-700) 60%, var(--primary-800) 100%)',
+        color: 'white',
+      }}>
+        {/* Decorative hex pattern */}
+        <svg style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0.07 }}>
+          <defs>
+            <pattern id="hex" width="40" height="46" patternUnits="userSpaceOnUse">
+              <polygon points="20,2 38,12 38,34 20,44 2,34 2,12" fill="none" stroke="white" strokeWidth="1"/>
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill="url(#hex)"/>
+        </svg>
+        <div style={{ position: 'absolute', top: -100, right: -100, width: 400, height: 400, borderRadius: '50%', background: 'radial-gradient(circle, var(--accent) 0%, transparent 70%)', opacity: 0.3 }}/>
+
+        <div style={{ position: 'relative', maxWidth: 1280, margin: '0 auto', padding: '60px 32px 100px', display: 'grid', gridTemplateColumns: '1.1fr 1fr', gap: 60, alignItems: 'center' }}>
+          <div>
+            <Badge tone="teal" size="md" icon="heart">Établissement de santé certifié — Dakar</Badge>
+            <h1 className="h-display" style={{ margin: '20px 0 16px', color: 'white', fontSize: 68 }}>
+              Une santé moderne,<br/>
+              <span style={{ color: 'var(--accent)', fontStyle: 'italic', fontWeight: 700 }}>proche de vous.</span>
+            </h1>
+            <p className="body-lg" style={{ color: 'rgba(255,255,255,0.78)', maxWidth: 520, marginBottom: 32 }}>
+              Prenez rendez-vous en ligne avec plus de 60 médecins spécialistes,
+              consultez en téléconsultation et gérez votre dossier médical où que vous soyez.
+            </p>
+
+            {/* === Search card === */}
+            <Card padding={8} style={{ background: 'white', boxShadow: 'var(--shadow-xl)', maxWidth: 580, borderRadius: 16 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr 1fr auto', gap: 0, alignItems: 'center' }}>
+                <div style={{ padding: '8px 14px', borderRight: '1px solid var(--neutral-100)' }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--neutral-500)', marginBottom: 2 }}>SPÉCIALITÉ</div>
+                  <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ex: Cardiologue" style={{ border: 'none', outline: 'none', fontSize: 14, fontWeight: 500, width: '100%', color: 'var(--neutral-900)' }}/>
+                </div>
+                <div style={{ padding: '8px 14px', borderRight: '1px solid var(--neutral-100)' }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--neutral-500)', marginBottom: 2 }}>LIEU</div>
+                  <div style={{ fontSize: 14, fontWeight: 500 }}>Dakar, Plateau</div>
+                </div>
+                <div style={{ padding: '8px 14px' }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--neutral-500)', marginBottom: 2 }}>QUAND</div>
+                  <div style={{ fontSize: 14, fontWeight: 500 }}>Aujourd'hui</div>
+                </div>
+                <Button variant="primary" size="lg" icon="search" style={{ height: 56, padding: '0 22px', borderRadius: 12 }}>Chercher</Button>
+              </div>
+            </Card>
+
+            <div style={{ display: 'flex', gap: 32, marginTop: 36 }}>
+              {[
+                { v: '60+', l: 'Médecins' },
+                { v: '24/7', l: 'Urgences' },
+                { v: '15K+', l: 'Patients' },
+                { v: '98%', l: 'Satisfaction' },
+              ].map(s => (
+                <div key={s.l}>
+                  <div style={{ fontSize: 28, fontWeight: 800, letterSpacing: '-0.02em' }}>{s.v}</div>
+                  <div style={{ fontSize: 12, opacity: 0.7 }}>{s.l}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* === Hero image collage === */}
+          <div style={{ position: 'relative', height: 540 }}>
+            <div style={{
+              position: 'absolute', top: 0, right: 0, width: 380, height: 460,
+              background: `url(${heroPhoto}) center/cover`,
+              borderRadius: 200, border: '8px solid rgba(255,255,255,0.1)',
+              boxShadow: 'var(--shadow-xl)',
+            }}/>
+            {/* Floating card 1: confirmed appointment */}
+            <Card padding={16} style={{
+              position: 'absolute', top: 40, left: 0, width: 240,
+              boxShadow: 'var(--shadow-xl)', borderRadius: 14,
+            }}>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                <div style={{ width: 38, height: 38, borderRadius: 10, background: 'var(--success-50)', color: 'var(--success-600)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="check-circle" size={20}/>
+                </div>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--neutral-900)' }}>RDV confirmé</div>
+                  <div style={{ fontSize: 11, color: 'var(--neutral-500)' }}>Dr. Diallo · Mardi 9h00</div>
+                </div>
+              </div>
+            </Card>
+            {/* Floating card 2: doctors online */}
+            <Card padding={14} style={{
+              position: 'absolute', bottom: 80, left: 30, width: 220,
+              boxShadow: 'var(--shadow-xl)', borderRadius: 14,
+            }}>
+              <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--neutral-500)', marginBottom: 8 }}>EN LIGNE MAINTENANT</div>
+              <AvatarGroup people={[
+                { name: 'A D', src: teamPhotos[0] },
+                { name: 'M S', src: teamPhotos[1] },
+                { name: 'F N', src: teamPhotos[2] },
+                { name: 'I T', src: teamPhotos[3] },
+              ]} max={4} size={32}/>
+              <div style={{ fontSize: 12, color: 'var(--neutral-600)', marginTop: 8 }}>
+                <strong style={{ color: 'var(--accent)' }}>12 médecins</strong> disponibles en téléconsultation
+              </div>
+            </Card>
+            {/* Badge: rating */}
+            <Card padding={14} style={{
+              position: 'absolute', bottom: 0, right: 30, boxShadow: 'var(--shadow-xl)', borderRadius: 14, width: 200,
+            }}>
+              <div style={{ display: 'flex', gap: 1, color: 'var(--warning-500)', marginBottom: 4 }}>
+                {[1,2,3,4,5].map(i => <Icon key={i} name="star" size={14}/>)}
+              </div>
+              <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em' }}>4.9 / 5</div>
+              <div style={{ fontSize: 11, color: 'var(--neutral-500)' }}>basé sur 2,840 avis patients</div>
+            </Card>
+          </div>
+        </div>
+      </section>
+
+      {/* === Services rapides === */}
+      <section style={{ maxWidth: 1280, margin: '0 auto', padding: '80px 32px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 40 }}>
+          <div>
+            <div className="label-tiny" style={{ color: 'var(--accent)', marginBottom: 12 }}>NOS DÉPARTEMENTS</div>
+            <h2 className="h2" style={{ margin: 0, color: 'var(--primary-900)' }}>
+              Une expertise médicale<br/>complète sous un seul toit.
+            </h2>
+          </div>
+          <Button variant="ghost" iconRight="arrow-right">Voir tous les services</Button>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16 }}>
+          {departments.map(d => (
+            <Card
+              key={d.id}
+              hoverable
+              padding={28}
+              onMouseEnter={() => setHoveredDept(d.id)}
+              onMouseLeave={() => setHoveredDept(null)}
+              style={{
+                borderColor: hoveredDept === d.id ? 'var(--primary-300)' : 'var(--neutral-200)',
+                background: hoveredDept === d.id ? 'var(--primary-50)' : 'white',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 32 }}>
+                <div style={{
+                  width: 56, height: 56, borderRadius: 14,
+                  background: hoveredDept === d.id ? 'var(--primary-700)' : 'var(--sky-100)',
+                  color: hoveredDept === d.id ? 'white' : 'var(--primary-700)',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  transition: 'all 0.2s',
+                }}>
+                  <Icon name={d.icon} size={28} strokeWidth={1.5}/>
+                </div>
+                <Icon name="arrow-up-right" size={20} color={hoveredDept === d.id ? 'var(--primary-700)' : 'var(--neutral-300)'}/>
+              </div>
+              <h3 style={{ margin: '0 0 4px', fontSize: 19, fontWeight: 700, color: 'var(--neutral-900)' }}>{d.name}</h3>
+              <p style={{ margin: 0, fontSize: 13, color: 'var(--neutral-500)' }}>{d.count} disponibles</p>
+            </Card>
+          ))}
+        </div>
+      </section>
+
+      {/* === Médecins === */}
+      <section style={{ background: 'var(--neutral-50)', padding: '80px 0' }}>
+        <div style={{ maxWidth: 1280, margin: '0 auto', padding: '0 32px' }}>
+          <div style={{ textAlign: 'center', marginBottom: 48 }}>
+            <div className="label-tiny" style={{ color: 'var(--accent)', marginBottom: 12 }}>NOTRE ÉQUIPE</div>
+            <h2 className="h2" style={{ margin: 0, color: 'var(--primary-900)' }}>Des spécialistes à votre écoute</h2>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 20 }}>
+            {doctors.map((d, i) => (
+              <Card key={i} hoverable padding={0} style={{ overflow: 'hidden' }}>
+                <div style={{
+                  height: 240, background: `url(${d.photo}) center/cover`,
+                  position: 'relative',
+                }}>
+                  <div style={{ position: 'absolute', top: 12, right: 12 }}>
+                    <Badge tone="success" dot>Disponible</Badge>
+                  </div>
+                </div>
+                <div style={{ padding: 20 }}>
+                  <h4 style={{ margin: '0 0 4px', fontSize: 16, fontWeight: 700 }}>{d.name}</h4>
+                  <div style={{ fontSize: 13, color: 'var(--accent)', fontWeight: 600, marginBottom: 12 }}>{d.spec}</div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--neutral-100)', paddingTop: 12 }}>
+                    <div style={{ fontSize: 12, color: 'var(--neutral-500)' }}>{d.exp} exp.</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}>
+                      <Icon name="star" size={12} color="var(--warning-500)"/> {d.rating}
+                    </div>
+                  </div>
+                </div>
+              </Card>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* === Témoignage === */}
+      <section style={{ maxWidth: 1280, margin: '0 auto', padding: '80px 32px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: 60, alignItems: 'center' }}>
+          <div style={{
+            position: 'relative',
+            background: 'var(--sky-100)',
+            borderRadius: 24,
+            padding: 40,
+            minHeight: 360,
+          }}>
+            <svg style={{ position: 'absolute', top: 20, right: 20, opacity: 0.5 }} width="80" height="60" viewBox="0 0 80 60" fill="none">
+              <path d="M0 60V35C0 17 14 0 32 0v15c-9 0-17 9-17 20h17v25H0zm45 0V35c0-18 14-35 32-35v15c-9 0-17 9-17 20h17v25H45z" fill="var(--primary-300)"/>
+            </svg>
+            <Avatar name="Mariama Bâ" size={56}/>
+            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--primary-900)', marginTop: 16 }}>Mariama Bâ, 34 ans</div>
+            <div style={{ fontSize: 12, color: 'var(--neutral-600)', marginBottom: 20 }}>Patiente depuis 2023</div>
+            <p style={{ fontSize: 17, lineHeight: 1.5, color: 'var(--primary-900)', fontWeight: 500, margin: 0 }}>
+              «&nbsp;J'ai pu consulter mon cardiologue depuis Saint-Louis sans me déplacer.
+              L'équipe est attentive, et l'application m'envoie tous mes résultats directement. Une vraie révolution.&nbsp;»
+            </p>
+          </div>
+
+          <div>
+            <div className="label-tiny" style={{ color: 'var(--accent)', marginBottom: 12 }}>POURQUOI MEDICARE 360</div>
+            <h2 className="h2" style={{ margin: '0 0 24px', color: 'var(--primary-900)' }}>
+              La santé qui vous suit, pas l'inverse.
+            </h2>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+              {[
+                { i: 'video', t: 'Téléconsultation HD', d: 'Consultez votre médecin en vidéo, où que vous soyez au Sénégal.' },
+                { i: 'file', t: 'Dossier médical sécurisé', d: 'Tous vos documents médicaux, vos ordonnances et résultats au même endroit.' },
+                { i: 'shield', t: 'Assurance & paiement mobile', d: 'Compatible IPM, Orange Money, Wave. Remboursements traités en moins de 48h.' },
+              ].map(f => (
+                <div key={f.t} style={{ display: 'flex', gap: 16 }}>
+                  <div style={{
+                    width: 44, height: 44, borderRadius: 12, flexShrink: 0,
+                    background: 'var(--accent)', color: 'white',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  }}>
+                    <Icon name={f.i} size={20}/>
+                  </div>
+                  <div>
+                    <div style={{ fontWeight: 700, color: 'var(--neutral-900)', marginBottom: 4 }}>{f.t}</div>
+                    <div style={{ fontSize: 13.5, color: 'var(--neutral-600)', lineHeight: 1.55 }}>{f.d}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* === CTA strip === */}
+      <section style={{
+        background: 'linear-gradient(135deg, var(--primary-900), var(--primary-700))',
+        color: 'white', padding: '60px 0', position: 'relative', overflow: 'hidden',
+      }}>
+        <div style={{ position: 'absolute', top: -40, right: -40, width: 200, height: 200, borderRadius: '50%', background: 'var(--accent)', opacity: 0.2 }}/>
+        <div style={{ maxWidth: 1280, margin: '0 auto', padding: '0 32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', position: 'relative' }}>
+          <div>
+            <h3 style={{ margin: '0 0 8px', fontSize: 32, fontWeight: 800, letterSpacing: '-0.025em' }}>Prêt à prendre rendez-vous ?</h3>
+            <p style={{ margin: 0, fontSize: 15, opacity: 0.8 }}>Premier RDV ? Bénéficiez de 20% sur votre consultation.</p>
+          </div>
+          <div style={{ display: 'flex', gap: 12 }}>
+            <Button variant="secondary" size="lg" icon="phone">Nous appeler</Button>
+            <Button variant="accent" size="lg" iconRight="arrow-right">Prendre RDV maintenant</Button>
+          </div>
+        </div>
+      </section>
+
+      {/* === Footer === */}
+      <footer style={{ background: 'var(--neutral-900)', color: 'rgba(255,255,255,0.7)', padding: '60px 0 24px' }}>
+        <div style={{ maxWidth: 1280, margin: '0 auto', padding: '0 32px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr 1fr 1fr 1fr', gap: 40, marginBottom: 48 }}>
+            <div>
+              <Logo color="white" accent="var(--accent)"/>
+              <p style={{ fontSize: 13, lineHeight: 1.6, marginTop: 16, maxWidth: 280 }}>
+                Plateforme de santé connectée pour les cliniques et hôpitaux d'Afrique de l'Ouest.
+              </p>
+            </div>
+            {[
+              { t: 'Patients', l: ['Prendre RDV', 'Téléconsultation', 'Mon dossier', 'Urgences'] },
+              { t: 'Établissement', l: ['Départements', 'Médecins', 'À propos', 'Carrières'] },
+              { t: 'Ressources', l: ['Blog santé', 'FAQ', 'Tarifs', 'Assurances'] },
+              { t: 'Contact', l: ['+221 33 822 14 00', 'contact@medicare360.sn', 'Dakar, Plateau'] },
+            ].map(c => (
+              <div key={c.t}>
+                <div style={{ fontWeight: 700, color: 'white', marginBottom: 16, fontSize: 14 }}>{c.t}</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {c.l.map(x => <a key={x} href="#" style={{ fontSize: 13, color: 'rgba(255,255,255,0.6)', textDecoration: 'none' }}>{x}</a>)}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 24, display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+            <div>© 2026 MediCare 360. Agréé Ministère de la Santé du Sénégal.</div>
+            <div style={{ display: 'flex', gap: 20 }}>
+              <a href="#" style={{ color: 'rgba(255,255,255,0.5)' }}>Confidentialité</a>
+              <a href="#" style={{ color: 'rgba(255,255,255,0.5)' }}>Conditions</a>
+              <a href="#" style={{ color: 'rgba(255,255,255,0.5)' }}>RGPD</a>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+};
+
+window.HomeVitrine = HomeVitrine;
+</script>
+
+<script type="text/babel" data-presets="react">
+/* === Screen B: Dashboard admin médical === */
+
+const Sidebar = ({ active, onNavigate }) => {
+  const items = [
+    { id: 'dashboard', label: 'Tableau de bord', icon: 'home' },
+    { id: 'agenda', label: 'Agenda & RDV', icon: 'calendar', badge: 12 },
+    { id: 'patients', label: 'Patients', icon: 'users' },
+    { id: 'consultations', label: 'Consultations', icon: 'stethoscope' },
+    { id: 'teleconsult', label: 'Téléconsultation', icon: 'video' },
+    { id: 'pharmacy', label: 'Pharmacie & stock', icon: 'pill' },
+    { id: 'billing', label: 'Facturation', icon: 'wallet' },
+    { id: 'staff', label: 'Personnel', icon: 'user' },
+    { id: 'analytics', label: 'Analytique', icon: 'chart-bar' },
+  ];
+  const lower = [
+    { id: 'settings', label: 'Paramètres', icon: 'settings' },
+    { id: 'help', label: 'Aide', icon: 'info' },
+  ];
+
+  return (
+    <aside style={{
+      width: 248, background: 'white', borderRight: '1px solid var(--neutral-100)',
+      display: 'flex', flexDirection: 'column', padding: '20px 14px',
+      flexShrink: 0,
+    }}>
+      <div style={{ padding: '4px 10px 24px' }}>
+        <Logo size={30}/>
+      </div>
+
+      {/* Établissement */}
+      <div style={{
+        margin: '0 0 20px', padding: '12px 12px', borderRadius: 10,
+        background: 'var(--neutral-50)', display: 'flex', alignItems: 'center', gap: 10,
+      }}>
+        <div style={{
+          width: 36, height: 36, borderRadius: 8, background: 'var(--primary-700)',
+          color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center',
+        }}><Icon name="building" size={18}/></div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--neutral-900)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Clinique Pasteur</div>
+          <div style={{ fontSize: 11, color: 'var(--neutral-500)' }}>Dakar · Plateau</div>
+        </div>
+        <Icon name="chevron-down" size={14} color="var(--neutral-400)"/>
+      </div>
+
+      <nav style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        {items.map(it => (
+          <button key={it.id} onClick={() => onNavigate?.(it.id)} style={{
+            display: 'flex', alignItems: 'center', gap: 12,
+            padding: '10px 12px', borderRadius: 10,
+            background: active === it.id ? 'var(--primary-50)' : 'transparent',
+            color: active === it.id ? 'var(--primary-700)' : 'var(--neutral-700)',
+            fontWeight: active === it.id ? 600 : 500, fontSize: 13.5,
+            position: 'relative', textAlign: 'left',
+          }}>
+            <Icon name={it.icon} size={18} strokeWidth={active === it.id ? 2 : 1.75}/>
+            <span style={{ flex: 1 }}>{it.label}</span>
+            {it.badge && (
+              <span style={{ background: 'var(--accent)', color: 'white', fontSize: 10.5, fontWeight: 700, padding: '2px 6px', borderRadius: 10, minWidth: 20, textAlign: 'center' }}>{it.badge}</span>
+            )}
+          </button>
+        ))}
+      </nav>
+
+      <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
+        {lower.map(it => (
+          <button key={it.id} style={{
+            display: 'flex', alignItems: 'center', gap: 12,
+            padding: '10px 12px', borderRadius: 10,
+            color: 'var(--neutral-600)', fontSize: 13.5, textAlign: 'left',
+          }}>
+            <Icon name={it.icon} size={18}/>
+            {it.label}
+          </button>
+        ))}
+        <div style={{ marginTop: 16, padding: '12px', background: 'var(--neutral-50)', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Avatar name="Dr. Aïssatou Diallo" size={34} status="online"/>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Dr. A. Diallo</div>
+            <div style={{ fontSize: 11, color: 'var(--neutral-500)' }}>Cardiologue</div>
+          </div>
+          <button style={{ color: 'var(--neutral-400)' }}><Icon name="logout" size={16}/></button>
+        </div>
+      </div>
+    </aside>
+  );
+};
+
+const Topbar = ({ title, subtitle, onNavigate, compact = false }) => (
+  <header style={{
+    height: 68, padding: '0 32px', background: 'white',
+    borderBottom: '1px solid var(--neutral-100)', display: 'flex',
+    alignItems: 'center', justifyContent: 'space-between', flexShrink: 0, gap: 16,
+  }}>
+    <div style={{ minWidth: 0, flex: '0 1 auto' }}>
+      <div style={{ fontSize: 11, color: 'var(--neutral-500)', fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 2, whiteSpace: 'nowrap' }}>{subtitle || 'Aujourd\'hui · Mardi 5 mai 2026'}</div>
+      <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: '-0.01em', color: 'var(--neutral-900)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</div>
+    </div>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
+      {!compact && (
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 8,
+          background: 'var(--neutral-50)', borderRadius: 10, padding: '8px 14px', width: 280,
+        }}>
+          <Icon name="search" size={16} color="var(--neutral-500)"/>
+          <input placeholder="Rechercher patient, RDV…" style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 13, flex: 1, minWidth: 0 }}/>
+          <kbd style={{ fontSize: 10, color: 'var(--neutral-500)', background: 'white', padding: '2px 6px', borderRadius: 4, border: '1px solid var(--neutral-200)', fontFamily: 'var(--font-mono)' }}>⌘K</kbd>
+        </div>
+      )}
+      {compact && (
+        <button style={{ width: 40, height: 40, borderRadius: 10, background: 'var(--neutral-50)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="search" size={18} color="var(--neutral-700)"/>
+        </button>
+      )}
+      <Button variant="secondary" size="sm" icon="plus">Nouveau RDV</Button>
+      <button style={{ width: 40, height: 40, borderRadius: 10, background: 'var(--neutral-50)', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
+        <Icon name="bell" size={18} color="var(--neutral-700)"/>
+        <span style={{ position: 'absolute', top: 8, right: 9, width: 7, height: 7, borderRadius: '50%', background: 'var(--danger-500)', border: '2px solid var(--neutral-50)' }}/>
+      </button>
+      <Avatar name="Aïssatou Diallo" size={40} status="online"/>
+    </div>
+  </header>
+);
+
+const Dashboard = ({ onNavigate }) => {
+  const kpis = [
+    { label: 'RDV aujourd\'hui', value: '47', delta: '+12%', icon: 'calendar', color: 'primary', spark: [12, 18, 15, 22, 28, 25, 47] },
+    { label: 'Patients vus', value: '32', delta: '+8%', icon: 'users', color: 'teal', spark: [22, 18, 25, 28, 24, 30, 32] },
+    { label: 'Revenus du jour', value: '1.85M', delta: '+24%', icon: 'wallet', color: 'success', spark: [800, 920, 1100, 1300, 1500, 1700, 1850] },
+    { label: 'Taux occupation', value: '78%', delta: '-3%', deltaType: 'down', icon: 'activity', color: 'warning', spark: [82, 84, 79, 81, 76, 80, 78] },
+  ];
+
+  const upcomingRdv = [
+    { time: '14:30', patient: 'Awa Sarr', age: 34, motif: 'Consultation cardio', dr: 'Dr. Diallo', status: 'confirmed', type: 'Présentiel' },
+    { time: '14:45', patient: 'Cheikh Ndiaye', age: 52, motif: 'Suivi diabète', dr: 'Dr. Touré', status: 'confirmed', type: 'Téléconsult.' },
+    { time: '15:00', patient: 'Bineta Fall', age: 28, motif: 'Échographie', dr: 'Dr. Ndiaye', status: 'pending', type: 'Présentiel' },
+    { time: '15:15', patient: 'Modou Diop', age: 8, motif: 'Vaccination', dr: 'Dr. Sow', status: 'confirmed', type: 'Présentiel' },
+    { time: '15:30', patient: 'Khady Bâ', age: 45, motif: 'Bilan annuel', dr: 'Dr. Diallo', status: 'pending', type: 'Présentiel' },
+  ];
+
+  const alerts = [
+    { tone: 'danger', icon: 'alert', t: '3 médicaments en rupture', d: 'Paracétamol 500mg, Insuline rapide, Amoxicilline', action: 'Commander' },
+    { tone: 'warning', icon: 'wallet', t: '8 factures en retard', d: 'Total : 2.4M FCFA — assurance NSIA principalement', action: 'Relancer' },
+    { tone: 'info', icon: 'flask', t: '12 résultats labo en attente', d: 'À transmettre aux médecins prescripteurs', action: 'Voir' },
+  ];
+
+  return (
+    <div style={{ flex: 1, overflow: 'auto', background: 'var(--neutral-50)' }}>
+      <Topbar title="Bienvenue, Dr. Diallo 👋" subtitle="MARDI 5 MAI 2026 · 14H22"/>
+
+      <div style={{ padding: '24px 32px 40px' }}>
+        {/* KPIs */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 24 }}>
+          {kpis.map(k => <KpiCard key={k.label} {...k} sparkData={k.spark}/>)}
+        </div>
+
+        {/* Main grid: Chart + Alerts */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 16, marginBottom: 24 }}>
+          <Card padding={24}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
+              <div>
+                <h3 style={{ margin: '0 0 4px', fontSize: 16, fontWeight: 700 }}>Fréquentation hebdomadaire</h3>
+                <div style={{ fontSize: 12, color: 'var(--neutral-500)' }}>RDV honorés vs prévus · 7 derniers jours</div>
+              </div>
+              <Tabs variant="pills" tabs={[{ value: 'w', label: '7j' }, { value: 'm', label: '30j' }, { value: 'q', label: '90j' }]} value="w" onChange={() => {}}/>
+            </div>
+            <LineChart
+              data={[[28, 35, 42, 38, 47, 25, 47], [30, 38, 45, 42, 50, 28, 50]]}
+              labels={['Mer', 'Jeu', 'Ven', 'Sam', 'Dim', 'Lun', 'Mar']}
+              height={220}
+            />
+            <div style={{ display: 'flex', gap: 24, marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--neutral-100)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                <span style={{ width: 10, height: 10, borderRadius: 2, background: 'var(--primary-500)' }}/>
+                <span style={{ color: 'var(--neutral-600)' }}>Honorés</span>
+                <span style={{ fontWeight: 700, color: 'var(--neutral-900)' }}>262</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                <span style={{ width: 10, height: 10, borderRadius: 2, background: 'var(--accent)' }}/>
+                <span style={{ color: 'var(--neutral-600)' }}>Prévus</span>
+                <span style={{ fontWeight: 700, color: 'var(--neutral-900)' }}>283</span>
+              </div>
+              <div style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--neutral-500)' }}>
+                Taux d'honoration : <strong style={{ color: 'var(--success-600)' }}>92.6%</strong>
+              </div>
+            </div>
+          </Card>
+
+          {/* Alertes */}
+          <Card padding={20}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Alertes & actions</h3>
+              <Badge tone="danger" size="sm">3 urgents</Badge>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {alerts.map((a, i) => (
+                <div key={i} style={{
+                  padding: 14, borderRadius: 10,
+                  background: `var(--${a.tone === 'danger' ? 'danger' : a.tone === 'warning' ? 'warning' : 'sky'}-50)`,
+                  border: `1px solid var(--${a.tone === 'danger' ? 'danger' : a.tone === 'warning' ? 'warning' : 'primary'}-100)`,
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                    <Icon name={a.icon} size={18} color={`var(--${a.tone === 'danger' ? 'danger' : a.tone === 'warning' ? 'warning' : 'primary'}-600)`}/>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--neutral-900)', marginBottom: 2 }}>{a.t}</div>
+                      <div style={{ fontSize: 12, color: 'var(--neutral-600)', lineHeight: 1.4 }}>{a.d}</div>
+                    </div>
+                  </div>
+                  <button style={{
+                    marginTop: 10, width: '100%', textAlign: 'center', padding: '6px 0',
+                    background: 'white', borderRadius: 8, fontSize: 12, fontWeight: 600,
+                    color: `var(--${a.tone === 'danger' ? 'danger' : a.tone === 'warning' ? 'warning' : 'primary'}-700)`,
+                    border: '1px solid var(--neutral-200)',
+                  }}>{a.action} →</button>
+                </div>
+              ))}
+            </div>
+          </Card>
+        </div>
+
+        {/* Bottom: RDV upcoming + performance */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 16 }}>
+          <Card padding={0}>
+            <div style={{ padding: '20px 24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--neutral-100)' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Prochains RDV imminents</h3>
+                <div style={{ fontSize: 12, color: 'var(--neutral-500)', marginTop: 2 }}>Dans les 90 prochaines minutes</div>
+              </div>
+              <button onClick={() => onNavigate?.('agenda')} style={{ fontSize: 12.5, color: 'var(--primary-700)', fontWeight: 600 }}>Voir l'agenda complet →</button>
+            </div>
+            <div>
+              <div style={{ display: 'grid', gridTemplateColumns: '60px 1.5fr 2fr 1.2fr 110px 36px', padding: '10px 24px', fontSize: 11, color: 'var(--neutral-500)', fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', borderBottom: '1px solid var(--neutral-100)' }}>
+                <div>Heure</div>
+                <div>Patient</div>
+                <div>Motif & médecin</div>
+                <div>Type</div>
+                <div>Statut</div>
+                <div></div>
+              </div>
+              {upcomingRdv.map((r, i) => (
+                <div key={i} style={{
+                  display: 'grid', gridTemplateColumns: '60px 1.5fr 2fr 1.2fr 110px 36px',
+                  padding: '14px 24px', alignItems: 'center', fontSize: 13,
+                  borderBottom: i < upcomingRdv.length - 1 ? '1px solid var(--neutral-100)' : 'none',
+                }}>
+                  <div style={{ fontWeight: 700, color: 'var(--primary-700)', fontFamily: 'var(--font-mono)' }}>{r.time}</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <Avatar name={r.patient} size={32}/>
+                    <div>
+                      <div style={{ fontWeight: 600, color: 'var(--neutral-900)' }}>{r.patient}</div>
+                      <div style={{ fontSize: 11, color: 'var(--neutral-500)' }}>{r.age} ans</div>
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ color: 'var(--neutral-800)' }}>{r.motif}</div>
+                    <div style={{ fontSize: 11, color: 'var(--neutral-500)' }}>{r.dr}</div>
+                  </div>
+                  <div>
+                    <Badge tone={r.type.startsWith('Tél') ? 'teal' : 'primary'} size="sm" icon={r.type.startsWith('Tél') ? 'video' : 'building'}>{r.type}</Badge>
+                  </div>
+                  <div><RdvStatus status={r.status}/></div>
+                  <button style={{ color: 'var(--neutral-400)' }}><Icon name="more-h" size={16}/></button>
+                </div>
+              ))}
+            </div>
+          </Card>
+
+          {/* Performance médecins */}
+          <Card padding={20}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Performance équipe</h3>
+              <button style={{ fontSize: 12, color: 'var(--neutral-500)' }}><Icon name="more-h" size={16}/></button>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 24, marginBottom: 20 }}>
+              <Donut
+                size={120}
+                thickness={14}
+                centerValue="78%"
+                centerLabel="Occupation"
+                data={[
+                  { value: 78, color: 'var(--primary-700)' },
+                  { value: 22, color: 'var(--neutral-100)' },
+                ]}
+              />
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--neutral-500)', fontWeight: 600 }}>OCCUPÉ</div>
+                  <div style={{ fontSize: 18, fontWeight: 700 }}>11 méd.</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--neutral-500)', fontWeight: 600 }}>DISPONIBLE</div>
+                  <div style={{ fontSize: 18, fontWeight: 700 }}>3 méd.</div>
+                </div>
+              </div>
+            </div>
+            <div style={{ borderTop: '1px solid var(--neutral-100)', paddingTop: 16 }}>
+              <div style={{ fontSize: 11, color: 'var(--neutral-500)', fontWeight: 600, marginBottom: 12, letterSpacing: '0.04em', textTransform: 'uppercase' }}>Top consultants</div>
+              {[
+                { name: 'Dr. A. Diallo', spec: 'Cardio', count: 12, max: 15 },
+                { name: 'Dr. M. Sow', spec: 'Pédiatre', count: 9, max: 15 },
+                { name: 'Dr. F. Ndiaye', spec: 'Gynéco', count: 7, max: 15 },
+              ].map((d, i) => (
+                <div key={i} style={{ marginBottom: 12 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <Avatar name={d.name} size={22}/>
+                      <span style={{ fontSize: 12.5, fontWeight: 600 }}>{d.name}</span>
+                      <span style={{ fontSize: 11, color: 'var(--neutral-500)' }}>· {d.spec}</span>
+                    </div>
+                    <span style={{ fontSize: 12, fontWeight: 700 }}>{d.count}<span style={{ color: 'var(--neutral-400)', fontWeight: 500 }}>/{d.max}</span></span>
+                  </div>
+                  <div style={{ height: 5, background: 'var(--neutral-100)', borderRadius: 3, overflow: 'hidden' }}>
+                    <div style={{ height: '100%', width: `${(d.count / d.max) * 100}%`, background: 'var(--accent)', borderRadius: 3 }}/>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+window.Sidebar = Sidebar;
+window.Topbar = Topbar;
+window.Dashboard = Dashboard;
+</script>
+
+<script type="text/babel" data-presets="react">
+/* === Screen C: Agenda + DPE split view === */
+
+const Agenda = ({ onNavigate }) => {
+  const [selectedSlot, setSelectedSlot] = React.useState({ doctor: 1, hour: 9 });
+  const hours = Array.from({ length: 10 }, (_, i) => 8 + i); // 8h - 17h
+  const days = ['Lun 4', 'Mar 5', 'Mer 6', 'Jeu 7', 'Ven 8'];
+  const doctors = [
+    { id: 0, name: 'Dr. A. Diallo', spec: 'Cardio', color: '#1E40AF' },
+    { id: 1, name: 'Dr. M. Sow', spec: 'Pédiatre', color: '#0D9488' },
+    { id: 2, name: 'Dr. F. Ndiaye', spec: 'Gynéco', color: '#7C3AED' },
+  ];
+
+  // Some slots
+  const slots = [
+    { dr: 0, day: 1, h: 8, dur: 1, patient: 'A. Sarr', motif: 'Consultation', type: 'consult', color: '#1E40AF' },
+    { dr: 0, day: 1, h: 10, dur: 1, patient: 'C. Ndiaye', motif: 'Suivi diabète', type: 'follow', color: '#1E40AF' },
+    { dr: 0, day: 1, h: 14, dur: 2, patient: 'M. Bâ', motif: 'Bilan cardio + écho', type: 'exam', color: '#1E40AF' },
+    { dr: 1, day: 1, h: 9, dur: 1, patient: 'M. Diop, 8 ans', motif: 'Vaccination', type: 'vaccine', color: '#0D9488' },
+    { dr: 1, day: 1, h: 11, dur: 1, patient: 'A. Wade, 5 ans', motif: 'Visite contrôle', type: 'follow', color: '#0D9488' },
+    { dr: 1, day: 1, h: 15, dur: 1, patient: 'F. Sy, 12 ans', motif: 'Téléconsultation', type: 'tele', color: '#0D9488' },
+    { dr: 2, day: 1, h: 8, dur: 2, patient: 'B. Fall', motif: 'Échographie', type: 'exam', color: '#7C3AED' },
+    { dr: 2, day: 1, h: 13, dur: 1, patient: 'K. Bâ', motif: 'Suivi grossesse', type: 'follow', color: '#7C3AED' },
+    { dr: 2, day: 1, h: 16, dur: 1, patient: 'N. Cissé', motif: 'Consultation', type: 'consult', color: '#7C3AED' },
+  ];
+
+  const SlotPill = ({ s }) => (
+    <div style={{
+      position: 'absolute', top: (s.h - 8) * 60 + 4, height: s.dur * 60 - 8,
+      left: 4, right: 4,
+      background: `linear-gradient(135deg, ${s.color}f5, ${s.color}cc)`,
+      color: 'white', borderRadius: 8, padding: '8px 10px',
+      fontSize: 11.5, cursor: 'pointer', overflow: 'hidden',
+      boxShadow: `0 2px 8px ${s.color}40`,
+      border: '1px solid rgba(255,255,255,0.15)',
+    }}>
+      <div style={{ fontWeight: 700, marginBottom: 2, fontSize: 12 }}>{s.patient}</div>
+      <div style={{ opacity: 0.85, fontSize: 11 }}>{s.motif}</div>
+      {s.dur > 1 && <div style={{ fontSize: 10, opacity: 0.7, marginTop: 6, fontFamily: 'var(--font-mono)' }}>{String(s.h).padStart(2, '0')}:00 — {String(s.h + s.dur).padStart(2, '0')}:00</div>}
+    </div>
+  );
+
+  return (
+    <div style={{ flex: 1, display: 'flex', overflow: 'hidden', background: 'var(--neutral-50)' }}>
+      {/* === LEFT: Agenda === */}
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRight: '1px solid var(--neutral-100)' }}>
+        <Topbar title="Agenda" subtitle="SEMAINE 19 · 4 — 8 MAI 2026" compact/>
+
+        {/* Toolbar */}
+        <div style={{ padding: '16px 24px', background: 'white', borderBottom: '1px solid var(--neutral-100)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <Button variant="secondary" size="sm">Aujourd'hui</Button>
+            <button style={{ width: 32, height: 32, borderRadius: 8, background: 'white', border: '1px solid var(--neutral-200)' }}><Icon name="chevron-left" size={14}/></button>
+            <button style={{ width: 32, height: 32, borderRadius: 8, background: 'white', border: '1px solid var(--neutral-200)' }}><Icon name="chevron-right" size={14}/></button>
+            <div style={{ marginLeft: 8, fontSize: 14, fontWeight: 600 }}>Semaine du 4 mai</div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <Tabs variant="pills" tabs={[{ value: 'd', label: 'Jour' }, { value: 'w', label: 'Semaine' }, { value: 'm', label: 'Mois' }]} value="w" onChange={() => {}}/>
+            <Button variant="ghost" size="sm" icon="filter">Filtres</Button>
+            <Button variant="primary" size="sm" icon="plus">Nouveau RDV</Button>
+          </div>
+        </div>
+
+        {/* Doctors header + day picker */}
+        <div style={{ background: 'white', display: 'flex', borderBottom: '1px solid var(--neutral-100)' }}>
+          <div style={{ width: 56, flexShrink: 0 }}/>
+          <div style={{ flex: 1, display: 'flex' }}>
+            {days.map((d, di) => (
+              <div key={di} style={{ flex: 1, padding: '12px 12px 0', borderRight: di < days.length - 1 ? '1px solid var(--neutral-100)' : 'none' }}>
+                <div style={{ textAlign: 'center', marginBottom: 10 }}>
+                  <div style={{ fontSize: 11, color: 'var(--neutral-500)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{d.split(' ')[0]}</div>
+                  <div style={{
+                    fontSize: 18, fontWeight: 700, marginTop: 2,
+                    color: di === 1 ? 'white' : 'var(--neutral-900)',
+                    background: di === 1 ? 'var(--primary-700)' : 'transparent',
+                    width: 32, height: 32, borderRadius: 8, display: 'inline-flex',
+                    alignItems: 'center', justifyContent: 'center',
+                  }}>{d.split(' ')[1]}</div>
+                </div>
+                <div style={{ display: 'flex', gap: 2 }}>
+                  {doctors.map(dr => (
+                    <div key={dr.id} style={{ flex: 1, padding: '6px 4px', textAlign: 'center', fontSize: 10, color: 'var(--neutral-600)', fontWeight: 600, borderTop: `2px solid ${dr.color}`, borderRadius: '4px 4px 0 0', background: `${dr.color}08` }}>
+                      {dr.name.replace('Dr. ', '')}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Calendar grid */}
+        <div style={{ flex: 1, overflow: 'auto', background: 'white' }}>
+          <div style={{ display: 'flex', position: 'relative' }}>
+            {/* Hour column */}
+            <div style={{ width: 56, flexShrink: 0, paddingTop: 4 }}>
+              {hours.map(h => (
+                <div key={h} style={{ height: 60, padding: '0 8px', textAlign: 'right', fontSize: 11, color: 'var(--neutral-500)', fontFamily: 'var(--font-mono)', borderTop: '1px solid var(--neutral-100)' }}>
+                  {String(h).padStart(2, '0')}:00
+                </div>
+              ))}
+            </div>
+            {/* Days */}
+            <div style={{ flex: 1, display: 'flex' }}>
+              {days.map((d, di) => (
+                <div key={di} style={{ flex: 1, display: 'flex', borderRight: di < days.length - 1 ? '1px solid var(--neutral-100)' : 'none' }}>
+                  {doctors.map(dr => (
+                    <div key={dr.id} style={{ flex: 1, position: 'relative', borderRight: '1px dashed var(--neutral-100)' }}>
+                      {hours.map(h => (
+                        <div key={h} style={{ height: 60, borderTop: '1px solid var(--neutral-100)' }}/>
+                      ))}
+                      {slots.filter(s => s.dr === dr.id && s.day === di).map((s, i) => <SlotPill key={i} s={s}/>)}
+                      {/* "Now" line on Tuesday for Dr. Sow column */}
+                      {di === 1 && dr.id === 1 && (
+                        <div style={{
+                          position: 'absolute', left: -2, right: -2,
+                          top: (14.5 - 8) * 60, height: 2, background: 'var(--danger-500)', zIndex: 5,
+                        }}>
+                          <div style={{ position: 'absolute', left: -6, top: -4, width: 10, height: 10, borderRadius: '50%', background: 'var(--danger-500)' }}/>
+                          <div style={{ position: 'absolute', right: 4, top: -16, fontSize: 10, fontWeight: 700, color: 'var(--danger-600)', background: 'white', padding: '0 4px' }}>14:30</div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* === RIGHT: Patient file (DPE) === */}
+      <PatientPanel onNavigate={onNavigate}/>
+    </div>
+  );
+};
+
+const PatientPanel = ({ onNavigate }) => {
+  const [tab, setTab] = React.useState('overview');
+
+  return (
+    <div style={{ width: 440, background: 'white', display: 'flex', flexDirection: 'column', overflow: 'hidden', flexShrink: 0 }}>
+      {/* Header */}
+      <div style={{ padding: '16px 24px', borderBottom: '1px solid var(--neutral-100)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="label-tiny">FICHE PATIENT · DPE</div>
+        <div style={{ display: 'flex', gap: 4 }}>
+          <button style={{ width: 30, height: 30, borderRadius: 8, color: 'var(--neutral-500)' }}><Icon name="edit" size={15}/></button>
+          <button style={{ width: 30, height: 30, borderRadius: 8, color: 'var(--neutral-500)' }}><Icon name="more-h" size={16}/></button>
+        </div>
+      </div>
+
+      {/* Patient header */}
+      <div style={{ padding: '20px 24px', background: 'linear-gradient(135deg, var(--primary-50), white)', borderBottom: '1px solid var(--neutral-100)' }}>
+        <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 16 }}>
+          <Avatar name="Awa Sarr" size={64}/>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2, flexWrap: 'wrap' }}>
+              <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, letterSpacing: '-0.01em', whiteSpace: 'nowrap' }}>Awa Sarr</h2>
+              <Badge tone="primary" size="xs">VIP</Badge>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--neutral-600)' }}>34 ans · Femme · Groupe O+</div>
+            <div style={{ fontSize: 11, color: 'var(--neutral-500)', marginTop: 2, fontFamily: 'var(--font-mono)' }}>ID: PAT-2024-1847</div>
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div style={{ padding: '8px 10px', background: 'white', borderRadius: 8, border: '1px solid var(--neutral-100)' }}>
+            <div style={{ fontSize: 10, color: 'var(--neutral-500)', fontWeight: 600 }}>TÉLÉPHONE</div>
+            <div style={{ fontSize: 12.5, fontWeight: 600 }}>+221 77 458 22 18</div>
+          </div>
+          <div style={{ padding: '8px 10px', background: 'white', borderRadius: 8, border: '1px solid var(--neutral-100)' }}>
+            <div style={{ fontSize: 10, color: 'var(--neutral-500)', fontWeight: 600 }}>ASSURANCE</div>
+            <div style={{ fontSize: 12.5, fontWeight: 600 }}>IPM Sonatel · 80%</div>
+          </div>
+        </div>
+
+        <Button variant="accent" size="md" fullWidth icon="video" style={{ marginTop: 16 }} onClick={() => onNavigate?.('teleconsult')}>
+          Démarrer la consultation
+        </Button>
+      </div>
+
+      {/* Allergies banner */}
+      <div style={{ padding: '10px 24px', background: 'var(--danger-50)', borderBottom: '1px solid var(--danger-100)', display: 'flex', alignItems: 'center', gap: 8 }}>
+        <Icon name="alert" size={14} color="var(--danger-600)"/>
+        <div style={{ fontSize: 12, color: 'var(--danger-700)' }}>
+          <strong>Allergies :</strong> Pénicilline, Arachides
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div style={{ padding: '0 16px', borderBottom: '1px solid var(--neutral-100)' }}>
+        <Tabs
+          tabs={[
+            { value: 'overview', label: 'Vue d\'ensemble' },
+            { value: 'history', label: 'Antécédents' },
+            { value: 'rx', label: 'Ordonnances', count: 3 },
+            { value: 'docs', label: 'Documents', count: 12 },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+      </div>
+
+      {/* Body */}
+      <div style={{ flex: 1, overflow: 'auto', padding: '20px 24px' }}>
+        {/* Vital signs */}
+        <div className="label-tiny" style={{ marginBottom: 10 }}>CONSTANTES — DERNIÈRE VISITE</div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8, marginBottom: 24 }}>
+          {[
+            { l: 'Tension', v: '128/82', u: 'mmHg', tone: 'warning' },
+            { l: 'Pouls', v: '76', u: 'bpm', tone: 'success' },
+            { l: 'Poids', v: '64', u: 'kg', tone: 'neutral' },
+            { l: 'Glycémie', v: '1.04', u: 'g/L', tone: 'success' },
+          ].map(v => (
+            <div key={v.l} style={{ padding: 12, background: 'var(--neutral-50)', borderRadius: 10 }}>
+              <div style={{ fontSize: 10.5, color: 'var(--neutral-500)', fontWeight: 600, marginBottom: 4 }}>{v.l.toUpperCase()}</div>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
+                <span style={{ fontSize: 18, fontWeight: 800, letterSpacing: '-0.01em', color: 'var(--neutral-900)' }}>{v.v}</span>
+                <span style={{ fontSize: 11, color: 'var(--neutral-500)', fontFamily: 'var(--font-mono)' }}>{v.u}</span>
+                <span style={{ marginLeft: 'auto', width: 8, height: 8, borderRadius: '50%', background: `var(--${v.tone}-500)` }}/>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Consultations */}
+        <div className="label-tiny" style={{ marginBottom: 10 }}>DERNIÈRES CONSULTATIONS</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 24 }}>
+          {[
+            { d: '12 avr. 2026', m: 'Bilan cardio annuel', dr: 'Dr. Diallo', tag: 'Cardio' },
+            { d: '03 mars 2026', m: 'Renouvellement traitement', dr: 'Dr. Touré', tag: 'Méd. générale' },
+            { d: '18 fév. 2026', m: 'Téléconsultation grippe', dr: 'Dr. Touré', tag: 'Téléconsult.' },
+          ].map((c, i) => (
+            <div key={i} style={{ padding: '12px 14px', border: '1px solid var(--neutral-100)', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div style={{
+                width: 36, height: 36, borderRadius: 8,
+                background: 'var(--primary-50)', color: 'var(--primary-700)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+              }}>
+                <Icon name="stethoscope" size={16}/>
+              </div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--neutral-900)' }}>{c.m}</div>
+                <div style={{ fontSize: 11, color: 'var(--neutral-500)', marginTop: 1 }}>{c.dr} · {c.d}</div>
+              </div>
+              <Badge tone="neutral" size="xs">{c.tag}</Badge>
+            </div>
+          ))}
+        </div>
+
+        {/* Active prescriptions */}
+        <div className="label-tiny" style={{ marginBottom: 10 }}>ORDONNANCES ACTIVES</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {[
+            { name: 'Amlodipine 5mg', dose: '1 cp/jour', dur: '3 mois', stock: 78 },
+            { name: 'Aspirine 75mg', dose: '1 cp/jour', dur: '6 mois', stock: 42 },
+            { name: 'Vitamine D 1000UI', dose: '1 amp/sem.', dur: '2 mois', stock: 90 },
+          ].map((p, i) => (
+            <div key={i} style={{ padding: '12px 14px', border: '1px solid var(--neutral-100)', borderRadius: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 }}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700 }}>{p.name}</div>
+                  <div style={{ fontSize: 11, color: 'var(--neutral-500)', marginTop: 1 }}>{p.dose} · {p.dur}</div>
+                </div>
+                <Badge tone={p.stock < 50 ? 'warning' : 'success'} size="xs">{p.stock}% restant</Badge>
+              </div>
+              <div style={{ height: 4, background: 'var(--neutral-100)', borderRadius: 2 }}>
+                <div style={{ height: '100%', width: `${p.stock}%`, background: p.stock < 50 ? 'var(--warning-500)' : 'var(--success-500)', borderRadius: 2 }}/>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+window.Agenda = Agenda;
+</script>
+
+<script type="text/babel" data-presets="react">
+/* === Screen D: Portail patient mobile === */
+
+const PatientPortal = () => {
+  const [view, setView] = React.useState('home'); // home | booking | teleconsult
+  const [bookingStep, setBookingStep] = React.useState(0);
+  const [selectedSpec, setSelectedSpec] = React.useState(null);
+  const [selectedDoc, setSelectedDoc] = React.useState(null);
+  const [selectedSlot, setSelectedSlot] = React.useState(null);
+
+  const PhoneFrame = ({ children }) => (
+    <div style={{
+      width: 390, height: 780,
+      background: '#0B1742', borderRadius: 48, padding: 12,
+      boxShadow: '0 40px 80px -20px rgba(11,23,66,0.4), 0 0 0 1px rgba(255,255,255,0.1)',
+      position: 'relative',
+    }}>
+      <div style={{ width: '100%', height: '100%', borderRadius: 38, background: 'white', overflow: 'hidden', position: 'relative' }}>
+        {/* Status bar */}
+        <div style={{ height: 44, padding: '0 28px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13, fontWeight: 600, color: 'var(--neutral-900)', flexShrink: 0 }}>
+          <span style={{ fontFamily: 'var(--font-mono)' }}>9:41</span>
+          <div style={{ width: 100, height: 28, background: '#0B1742', borderRadius: 18, position: 'absolute', left: '50%', transform: 'translateX(-50%)', top: 8 }}/>
+          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+            <Icon name="globe" size={13}/>
+            <Icon name="activity" size={13}/>
+            <span style={{ fontSize: 11 }}>87%</span>
+          </div>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+
+  // === HOME ===
+  const HomeView = () => (
+    <div style={{ height: 'calc(100% - 44px)', overflow: 'auto', background: 'var(--neutral-50)' }}>
+      {/* Header */}
+      <div style={{
+        background: 'linear-gradient(155deg, var(--primary-800) 0%, var(--primary-700) 100%)',
+        color: 'white', padding: '20px 24px 80px', position: 'relative', overflow: 'hidden',
+      }}>
+        <svg style={{ position: 'absolute', top: 0, right: -40, opacity: 0.08 }} width="200" height="200" viewBox="0 0 200 200">
+          <defs><pattern id="hexp" width="30" height="34" patternUnits="userSpaceOnUse"><polygon points="15,2 28,9 28,25 15,32 2,25 2,9" fill="none" stroke="white"/></pattern></defs>
+          <rect width="200" height="200" fill="url(#hexp)"/>
+        </svg>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 24 }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ fontSize: 13, opacity: 0.7 }}>Bonjour 👋</div>
+            <div style={{ fontSize: 19, fontWeight: 700, letterSpacing: '-0.01em', whiteSpace: 'nowrap' }}>Awa Sarr</div>
+          </div>
+          <div style={{ position: 'relative', flexShrink: 0 }}>
+            <div style={{ width: 40, height: 40, borderRadius: 12, background: 'rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="bell" size={18}/>
+            </div>
+            <span style={{ position: 'absolute', top: 8, right: 9, width: 8, height: 8, borderRadius: '50%', background: 'var(--accent)', border: '2px solid var(--primary-700)' }}/>
+          </div>
+        </div>
+
+        {/* Search */}
+        <div style={{ background: 'rgba(255,255,255,0.12)', backdropFilter: 'blur(10px)', borderRadius: 14, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10, border: '1px solid rgba(255,255,255,0.1)' }}>
+          <Icon name="search" size={16} color="rgba(255,255,255,0.6)"/>
+          <input placeholder="Médecin, spécialité, symptôme…" style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', color: 'white', fontSize: 13, fontFamily: 'inherit' }}/>
+        </div>
+      </div>
+
+      {/* Floating: next RDV */}
+      <div style={{ padding: '0 20px', marginTop: -60, marginBottom: 20 }}>
+        <div style={{
+          background: 'white', borderRadius: 16, padding: 16,
+          boxShadow: 'var(--shadow-lg)', border: '1px solid var(--neutral-100)',
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+            <Badge tone="success" dot>Confirmé</Badge>
+            <span style={{ fontSize: 11, color: 'var(--neutral-500)', fontWeight: 600 }}>DANS 2H 18MIN</span>
+          </div>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 14 }}>
+            <Avatar name="Aïssatou Diallo" size={48}/>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 15, fontWeight: 700 }}>Dr. A. Diallo</div>
+              <div style={{ fontSize: 12, color: 'var(--neutral-500)' }}>Cardiologue · Bilan annuel</div>
+            </div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
+            <div style={{ padding: '8px 10px', background: 'var(--neutral-50)', borderRadius: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Icon name="calendar" size={14} color="var(--primary-700)"/>
+              <span style={{ fontSize: 12, fontWeight: 600 }}>Mardi 5 mai</span>
+            </div>
+            <div style={{ padding: '8px 10px', background: 'var(--neutral-50)', borderRadius: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Icon name="clock" size={14} color="var(--primary-700)"/>
+              <span style={{ fontSize: 12, fontWeight: 600, fontFamily: 'var(--font-mono)' }}>14:30</span>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Button variant="soft" size="sm" fullWidth>Reporter</Button>
+            <Button variant="primary" size="sm" fullWidth icon="map-pin">Itinéraire</Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Quick actions */}
+      <div style={{ padding: '0 20px', marginBottom: 24 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
+          {[
+            { i: 'plus', l: 'RDV', tone: 'primary', action: () => { setView('booking'); setBookingStep(0); } },
+            { i: 'video', l: 'Téléconsult', tone: 'teal', action: () => setView('teleconsult') },
+            { i: 'pill', l: 'Mes RX', tone: 'warning' },
+            { i: 'file', l: 'Documents', tone: 'info' },
+          ].map(a => {
+            const c = a.tone === 'primary' ? '#1E40AF' : a.tone === 'teal' ? '#0D9488' : a.tone === 'warning' ? '#D97706' : '#3B82F6';
+            return (
+              <button key={a.l} onClick={a.action} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                <div style={{
+                  width: 56, height: 56, borderRadius: 16,
+                  background: `${c}12`, color: c,
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                }}>
+                  <Icon name={a.i} size={22} strokeWidth={1.75}/>
+                </div>
+                <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--neutral-700)' }}>{a.l}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Health summary */}
+      <div style={{ padding: '0 20px', marginBottom: 16 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>Mes constantes</h3>
+          <span style={{ fontSize: 11, color: 'var(--neutral-500)' }}>Dernière màj 12 avr.</span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10 }}>
+          {[
+            { l: 'Tension', v: '128/82', u: 'mmHg', spark: [120, 124, 122, 130, 128], color: 'var(--warning-500)' },
+            { l: 'Poids', v: '64', u: 'kg', spark: [66, 65, 65, 64, 64], color: 'var(--success-500)' },
+          ].map(v => (
+            <div key={v.l} style={{ background: 'white', padding: 12, borderRadius: 12, border: '1px solid var(--neutral-100)' }}>
+              <div style={{ fontSize: 11, color: 'var(--neutral-500)', fontWeight: 600 }}>{v.l.toUpperCase()}</div>
+              <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.02em', marginTop: 2 }}>
+                {v.v}<span style={{ fontSize: 11, color: 'var(--neutral-500)', fontWeight: 500, marginLeft: 4, fontFamily: 'var(--font-mono)' }}>{v.u}</span>
+              </div>
+              <div style={{ height: 24, marginTop: 4 }}>
+                <Sparkline data={v.spark} color={v.color}/>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Documents recent */}
+      <div style={{ padding: '0 20px 24px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>Documents récents</h3>
+          <button style={{ fontSize: 12, color: 'var(--primary-700)', fontWeight: 600 }}>Tout voir</button>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {[
+            { i: 'flask', t: 'Bilan sanguin', d: '12 avr. · Dr. Diallo', s: 'Nouveau' },
+            { i: 'pill', t: 'Ordonnance Amlodipine', d: '12 avr. · 3 mois', s: null },
+          ].map((d, i) => (
+            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 12, background: 'white', borderRadius: 12, border: '1px solid var(--neutral-100)' }}>
+              <div style={{ width: 38, height: 38, borderRadius: 10, background: 'var(--primary-50)', color: 'var(--primary-700)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name={d.i} size={18}/>
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{d.t}</div>
+                <div style={{ fontSize: 11, color: 'var(--neutral-500)' }}>{d.d}</div>
+              </div>
+              {d.s && <Badge tone="teal" size="xs">{d.s}</Badge>}
+              <Icon name="chevron-right" size={14} color="var(--neutral-400)"/>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  // === BOOKING ===
+  const specialties = [
+    { id: 'cardio', name: 'Cardiologie', icon: 'department-cardio', count: 12 },
+    { id: 'gen', name: 'Médecine générale', icon: 'department-general', count: 24 },
+    { id: 'gyno', name: 'Gynécologie', icon: 'department-gyno', count: 6 },
+    { id: 'ped', name: 'Pédiatrie', icon: 'department-pediatric', count: 8 },
+    { id: 'neuro', name: 'Neurologie', icon: 'department-neuro', count: 5 },
+    { id: 'ortho', name: 'Orthopédie', icon: 'department-ortho', count: 7 },
+  ];
+  const docs = [
+    { name: 'Dr. Aïssatou Diallo', exp: '15 ans', rating: 4.9, next: 'Aujourd\'hui 14h30' },
+    { name: 'Dr. Mariama Sow', exp: '11 ans', rating: 4.8, next: 'Demain 09h00' },
+    { name: 'Dr. Ousmane Kane', exp: '8 ans', rating: 4.7, next: 'Jeu. 15h45' },
+  ];
+  const slots = ['08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '14:00', '14:30', '15:00', '15:30', '16:00'];
+
+  const BookingView = () => (
+    <div style={{ height: 'calc(100% - 44px)', display: 'flex', flexDirection: 'column', background: 'white' }}>
+      <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--neutral-100)', display: 'flex', alignItems: 'center', gap: 12 }}>
+        <button onClick={() => bookingStep === 0 ? setView('home') : setBookingStep(bookingStep - 1)} style={{ width: 36, height: 36, borderRadius: 10, background: 'var(--neutral-50)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="arrow-left" size={16}/>
+        </button>
+        <div style={{ flex: 1 }}>
+          <div style={{ fontSize: 11, color: 'var(--neutral-500)', fontWeight: 600 }}>ÉTAPE {bookingStep + 1} / 3</div>
+          <div style={{ fontSize: 15, fontWeight: 700 }}>
+            {bookingStep === 0 ? 'Choisir une spécialité' : bookingStep === 1 ? 'Choisir un médecin' : 'Choisir un créneau'}
+          </div>
+        </div>
+      </div>
+
+      {/* Stepper */}
+      <div style={{ padding: '12px 20px', display: 'flex', gap: 6 }}>
+        {[0, 1, 2].map(s => (
+          <div key={s} style={{ flex: 1, height: 4, borderRadius: 2, background: s <= bookingStep ? 'var(--accent)' : 'var(--neutral-200)' }}/>
+        ))}
+      </div>
+
+      <div style={{ flex: 1, overflow: 'auto', padding: '8px 20px 20px' }}>
+        {bookingStep === 0 && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            {specialties.map(s => (
+              <button key={s.id} onClick={() => { setSelectedSpec(s); setBookingStep(1); }} style={{
+                padding: 16, borderRadius: 14, background: 'white', border: '1.5px solid var(--neutral-200)',
+                textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 12,
+              }}>
+                <div style={{ width: 44, height: 44, borderRadius: 12, background: 'var(--sky-100)', color: 'var(--primary-700)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name={s.icon} size={22} strokeWidth={1.5}/>
+                </div>
+                <div>
+                  <div style={{ fontSize: 13.5, fontWeight: 700 }}>{s.name}</div>
+                  <div style={{ fontSize: 11, color: 'var(--neutral-500)' }}>{s.count} médecins</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+        {bookingStep === 1 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontSize: 12, color: 'var(--neutral-500)', marginBottom: 4 }}>{selectedSpec?.name} — {docs.length} médecins disponibles</div>
+            {docs.map((d, i) => (
+              <button key={i} onClick={() => { setSelectedDoc(d); setBookingStep(2); }} style={{
+                padding: 14, borderRadius: 14, background: 'white', border: '1.5px solid var(--neutral-200)',
+                textAlign: 'left', display: 'flex', alignItems: 'center', gap: 12,
+              }}>
+                <Avatar name={d.name} size={48}/>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: 14, fontWeight: 700 }}>{d.name}</div>
+                  <div style={{ fontSize: 11, color: 'var(--neutral-500)', marginBottom: 4 }}>{d.exp} · ⭐ {d.rating}</div>
+                  <Badge tone="teal" size="xs" icon="clock">{d.next}</Badge>
+                </div>
+                <Icon name="chevron-right" size={16} color="var(--neutral-400)"/>
+              </button>
+            ))}
+          </div>
+        )}
+        {bookingStep === 2 && (
+          <div>
+            <Card padding={14} style={{ marginBottom: 16, background: 'var(--neutral-50)', border: 'none' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Avatar name={selectedDoc?.name || 'A B'} size={36}/>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700 }}>{selectedDoc?.name}</div>
+                  <div style={{ fontSize: 11, color: 'var(--neutral-500)' }}>{selectedSpec?.name}</div>
+                </div>
+              </div>
+            </Card>
+            <div style={{ fontSize: 12, color: 'var(--neutral-500)', fontWeight: 600, marginBottom: 8 }}>JEUDI 7 MAI 2026</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 16 }}>
+              {slots.map(s => (
+                <button key={s} onClick={() => setSelectedSlot(s)} style={{
+                  padding: '10px 0', borderRadius: 10, fontFamily: 'var(--font-mono)', fontSize: 13, fontWeight: 600,
+                  background: selectedSlot === s ? 'var(--primary-700)' : 'white',
+                  color: selectedSlot === s ? 'white' : 'var(--neutral-800)',
+                  border: `1.5px solid ${selectedSlot === s ? 'var(--primary-700)' : 'var(--neutral-200)'}`,
+                }}>{s}</button>
+              ))}
+            </div>
+            <Button variant="accent" size="lg" fullWidth disabled={!selectedSlot} icon="check" onClick={() => { setView('home'); setBookingStep(0); setSelectedSlot(null); }}>
+              Confirmer le RDV
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  // === TELECONSULT ===
+  const TeleconsultView = () => (
+    <div style={{ height: 'calc(100% - 44px)', background: '#0B1742', position: 'relative', overflow: 'hidden' }}>
+      <div style={{
+        position: 'absolute', inset: 0,
+        background: `linear-gradient(135deg, rgba(11,23,66,0.3), rgba(30,64,175,0.5)), url(${'https://images.unsplash.com/photo-1622253692010-333f2da6031d?w=600&q=80'}) center/cover`,
+      }}/>
+      {/* Top bar */}
+      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', zIndex: 5 }}>
+        <button onClick={() => setView('home')} style={{ width: 40, height: 40, borderRadius: 12, background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(10px)', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="chevron-left" size={18}/>
+        </button>
+        <div style={{ background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(10px)', padding: '8px 14px', borderRadius: 999, color: 'white', fontSize: 12, fontFamily: 'var(--font-mono)', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--danger-500)', animation: 'pulse-soft 1.5s infinite' }}/>
+          12:34
+        </div>
+        <button style={{ width: 40, height: 40, borderRadius: 12, background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(10px)', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="message" size={18}/>
+        </button>
+      </div>
+
+      {/* Doctor name overlay */}
+      <div style={{ position: 'absolute', bottom: 180, left: 16, color: 'white', zIndex: 5 }}>
+        <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 2 }}>Dr. A. Diallo</div>
+        <Badge tone="success" dot size="sm">Connecté · HD</Badge>
+      </div>
+
+      {/* PiP self view */}
+      <div style={{
+        position: 'absolute', top: 80, right: 16, width: 100, height: 140,
+        background: `linear-gradient(135deg, var(--neutral-700), var(--neutral-900))`,
+        borderRadius: 14, border: '2px solid white',
+        display: 'flex', alignItems: 'flex-end', justifyContent: 'center', padding: 8,
+        boxShadow: '0 8px 24px rgba(0,0,0,0.3)', zIndex: 5,
+      }}>
+        <div style={{ color: 'white', fontSize: 10, fontWeight: 600, opacity: 0.7 }}>Vous</div>
+      </div>
+
+      {/* Bottom controls */}
+      <div style={{
+        position: 'absolute', bottom: 0, left: 0, right: 0,
+        background: 'linear-gradient(180deg, transparent, rgba(0,0,0,0.7))',
+        padding: '60px 20px 30px', display: 'flex', justifyContent: 'center', gap: 14, zIndex: 5,
+      }}>
+        {[
+          { i: 'mic', bg: 'rgba(255,255,255,0.15)' },
+          { i: 'video', bg: 'rgba(255,255,255,0.15)' },
+          { i: 'phone', bg: 'var(--danger-500)', size: 64 },
+          { i: 'message', bg: 'rgba(255,255,255,0.15)' },
+          { i: 'more-h', bg: 'rgba(255,255,255,0.15)' },
+        ].map((b, i) => (
+          <button key={i} style={{
+            width: b.size || 52, height: b.size || 52, borderRadius: '50%',
+            background: b.bg, color: 'white', backdropFilter: 'blur(10px)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}>
+            <Icon name={b.i} size={b.size ? 26 : 20}/>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  // Bottom nav
+  const BottomNav = () => (
+    <div style={{
+      position: 'absolute', bottom: 0, left: 0, right: 0,
+      background: 'white', borderTop: '1px solid var(--neutral-100)',
+      padding: '8px 16px 20px', display: 'flex', justifyContent: 'space-around',
+    }}>
+      {[
+        { i: 'home', l: 'Accueil', active: true },
+        { i: 'calendar', l: 'Mes RDV' },
+        { i: 'message', l: 'Messages' },
+        { i: 'user', l: 'Profil' },
+      ].map(n => (
+        <button key={n.l} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, padding: '6px 16px' }}>
+          <Icon name={n.i} size={20} color={n.active ? 'var(--primary-700)' : 'var(--neutral-400)'} strokeWidth={n.active ? 2 : 1.75}/>
+          <span style={{ fontSize: 10, fontWeight: 600, color: n.active ? 'var(--primary-700)' : 'var(--neutral-400)' }}>{n.l}</span>
+        </button>
+      ))}
+    </div>
+  );
+
+  return (
+    <div style={{
+      flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
+      background: 'radial-gradient(ellipse at center, var(--sky-100) 0%, var(--neutral-50) 80%)',
+      overflow: 'auto', padding: 40,
+    }}>
+      <div style={{ display: 'flex', gap: 40, alignItems: 'center' }}>
+        {/* Side info */}
+        <div style={{ maxWidth: 360 }}>
+          <Badge tone="teal" size="md">Mobile-first · Portail patient</Badge>
+          <h2 className="h2" style={{ margin: '16px 0 12px', color: 'var(--primary-900)' }}>
+            Pensé pour le mobile en premier.
+          </h2>
+          <p style={{ color: 'var(--neutral-600)', lineHeight: 1.6, marginBottom: 20 }}>
+            Au Sénégal, 84% des consultations en ligne se font depuis un téléphone.
+            Hit targets ≥ 44px, transitions douces, fonctionne en 3G.
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Button variant={view === 'home' ? 'primary' : 'secondary'} size="sm" onClick={() => setView('home')}>Accueil</Button>
+            <Button variant={view === 'booking' ? 'primary' : 'secondary'} size="sm" onClick={() => { setView('booking'); setBookingStep(0); }}>Prise de RDV</Button>
+            <Button variant={view === 'teleconsult' ? 'primary' : 'secondary'} size="sm" onClick={() => setView('teleconsult')}>Téléconsultation</Button>
+          </div>
+
+          <div style={{ marginTop: 32, padding: 16, background: 'white', borderRadius: 12, border: '1px solid var(--neutral-200)', fontSize: 12, color: 'var(--neutral-600)', lineHeight: 1.6 }}>
+            <strong style={{ color: 'var(--neutral-900)', display: 'block', marginBottom: 6 }}>💡 États couverts</strong>
+            • Connexion lente : skeleton loaders<br/>
+            • Hors-ligne : doc accessibles en cache<br/>
+            • Multilingue : FR / EN / Wolof<br/>
+            • Paiement : Orange Money, Wave, IPM
+          </div>
+        </div>
+
+        {/* Phone */}
+        <PhoneFrame>
+          {view === 'home' && <><HomeView/><BottomNav/></>}
+          {view === 'booking' && <BookingView/>}
+          {view === 'teleconsult' && <TeleconsultView/>}
+        </PhoneFrame>
+      </div>
+    </div>
+  );
+};
+
+window.PatientPortal = PatientPortal;
+</script>
+
+<!-- variant-bento removed -->
+<!--
+
+const BentoDashboard = ({ onNavigate }) => {
+  return (
+    <div style={{
+      flex: 1, overflow: 'auto',
+      background: 'linear-gradient(180deg, #FBF6EC 0%, #F5EFE3 100%)',
+      fontFamily: "'Plus Jakarta Sans', sans-serif",
+    }}>
+      {/* Top bar */}
+      <header style={{
+        padding: '24px 32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+      }}>
+        <div>
+          <div style={{ fontSize: 12, color: '#9C8E73', fontWeight: 600 }}>Mardi 5 mai · 14h22</div>
+          <div style={{ fontSize: 28, fontWeight: 800, color: '#1F2937', letterSpacing: '-0.02em', marginTop: 2, fontFamily: "'Bricolage Grotesque', sans-serif" }}>Hello, Aïssatou ✨</div>
+        </div>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+          <button style={{
+            padding: '12px 20px', borderRadius: 999,
+            background: 'white', border: 'none',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.06)', display: 'flex', alignItems: 'center', gap: 8,
+            fontSize: 13, fontWeight: 600, fontFamily: 'inherit',
+          }}>
+            <Icon name="search" size={15}/> Rechercher
+          </button>
+          <button style={{
+            width: 44, height: 44, borderRadius: 999, background: 'white',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.06)', position: 'relative',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}>
+            <Icon name="bell" size={18}/>
+            <span style={{ position: 'absolute', top: 10, right: 11, width: 8, height: 8, borderRadius: '50%', background: '#E07856' }}/>
+          </button>
+          <Avatar name="Aïssatou Diallo" size={44}/>
+        </div>
+      </header>
+
+      {/* Bento grid */}
+      <div style={{ padding: '8px 32px 32px', display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gridAutoRows: '110px', gap: 14 }}>
+        {/* HERO greeting tile (4x2) */}
+        <div style={{
+          gridColumn: 'span 5', gridRow: 'span 2',
+          background: 'linear-gradient(135deg, #FFD89B 0%, #FFA88C 100%)',
+          borderRadius: 32, padding: 28, position: 'relative', overflow: 'hidden',
+          color: '#3D1F0A',
+        }}>
+          <div style={{ position: 'absolute', top: -30, right: -30, width: 200, height: 200, borderRadius: '50%', background: 'rgba(255,255,255,0.25)' }}/>
+          <div style={{ position: 'absolute', bottom: -40, right: 40, width: 120, height: 120, borderRadius: '50%', background: 'rgba(255,255,255,0.18)' }}/>
+          <Badge tone="neutral" size="sm" style={{ background: 'rgba(255,255,255,0.4)' }}>📅 Aujourd'hui</Badge>
+          <div style={{ marginTop: 16, fontSize: 56, fontWeight: 800, letterSpacing: '-0.03em', lineHeight: 1, fontFamily: "'Bricolage Grotesque', sans-serif" }}>47</div>
+          <div style={{ fontSize: 14, fontWeight: 600, marginTop: 4 }}>rendez-vous prévus</div>
+          <div style={{ position: 'absolute', bottom: 24, left: 28, right: 28, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ fontSize: 12, opacity: 0.8 }}>↑ 12% vs semaine dernière</div>
+            <div style={{ width: 36, height: 36, borderRadius: 999, background: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="arrow-up-right" size={16}/>
+            </div>
+          </div>
+        </div>
+
+        {/* Patients vus */}
+        <div style={{
+          gridColumn: 'span 3', gridRow: 'span 1',
+          background: '#E8F0E5', borderRadius: 24, padding: 18,
+          display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ fontSize: 11, color: '#5C7A4F', fontWeight: 700, letterSpacing: '0.04em' }}>PATIENTS VUS</div>
+            <div style={{ width: 28, height: 28, borderRadius: 999, background: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="users" size={14} color="#5C7A4F"/></div>
+          </div>
+          <div>
+            <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: '-0.02em', color: '#3D5132', fontFamily: "'Bricolage Grotesque', sans-serif" }}>32</div>
+            <div style={{ fontSize: 11, color: '#5C7A4F' }}>+8 vs hier</div>
+          </div>
+        </div>
+
+        {/* Revenus */}
+        <div style={{
+          gridColumn: 'span 4', gridRow: 'span 1',
+          background: '#FFF', borderRadius: 24, padding: 18,
+          display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ fontSize: 11, color: '#9C8E73', fontWeight: 700, letterSpacing: '0.04em' }}>REVENUS DU JOUR</div>
+            <Badge tone="success" size="xs">+24%</Badge>
+          </div>
+          <div>
+            <div style={{ fontSize: 28, fontWeight: 800, letterSpacing: '-0.02em', fontFamily: "'Bricolage Grotesque', sans-serif" }}>1.85<span style={{ color: '#9C8E73', fontSize: 18 }}>M FCFA</span></div>
+            <div style={{ height: 24, marginTop: 4 }}>
+              <Sparkline data={[800, 920, 1100, 1300, 1500, 1700, 1850]} color="#0D9488"/>
+            </div>
+          </div>
+        </div>
+
+        {/* Occupation donut */}
+        <div style={{
+          gridColumn: 'span 3', gridRow: 'span 1',
+          background: '#E5DFFF', borderRadius: 24, padding: 18,
+          display: 'flex', alignItems: 'center', gap: 14,
+        }}>
+          <Donut size={70} thickness={10} centerValue="78%" centerLabel="" data={[{ value: 78, color: '#7C3AED' }, { value: 22, color: 'rgba(255,255,255,0.6)' }]}/>
+          <div>
+            <div style={{ fontSize: 11, color: '#5B3FB4', fontWeight: 700 }}>OCCUPATION</div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: '#3D2877', marginTop: 4 }}>11 / 14<br/>médecins actifs</div>
+          </div>
+        </div>
+
+        {/* Chart card 7x2 */}
+        <div style={{
+          gridColumn: 'span 7', gridRow: 'span 2',
+          background: 'white', borderRadius: 28, padding: 24,
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+            <div>
+              <div style={{ fontSize: 16, fontWeight: 800, letterSpacing: '-0.01em', fontFamily: "'Bricolage Grotesque', sans-serif" }}>Fréquentation 7 jours</div>
+              <div style={{ fontSize: 12, color: '#9C8E73' }}>262 honorés sur 283 prévus</div>
+            </div>
+            <div style={{ display: 'flex', gap: 4, padding: 4, background: '#F5EFE3', borderRadius: 999 }}>
+              {['7j', '30j', '90j'].map((p, i) => (
+                <button key={p} style={{
+                  padding: '6px 12px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, fontFamily: 'inherit',
+                  background: i === 0 ? 'white' : 'transparent',
+                  color: i === 0 ? '#1F2937' : '#9C8E73',
+                  boxShadow: i === 0 ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                }}>{p}</button>
+              ))}
+            </div>
+          </div>
+          <LineChart
+            data={[[28, 35, 42, 38, 47, 25, 47]]}
+            labels={['Mer', 'Jeu', 'Ven', 'Sam', 'Dim', 'Lun', 'Mar']}
+            height={180}
+            color="#0D9488"
+          />
+        </div>
+
+        {/* Alert tile */}
+        <div style={{
+          gridColumn: 'span 5', gridRow: 'span 1',
+          background: '#FCE7DB', borderRadius: 24, padding: 18,
+          display: 'flex', alignItems: 'center', gap: 14,
+        }}>
+          <div style={{ width: 44, height: 44, borderRadius: 999, background: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Icon name="alert" size={20} color="#C2410C"/>
+          </div>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: '#7C2D12' }}>3 médicaments en rupture</div>
+            <div style={{ fontSize: 11, color: '#9A4A2D' }}>Paracétamol, Insuline, Amoxicilline</div>
+          </div>
+          <button style={{ padding: '8px 14px', background: 'white', borderRadius: 999, fontSize: 12, fontWeight: 700, color: '#7C2D12', fontFamily: 'inherit' }}>Commander</button>
+        </div>
+
+        {/* RDV list */}
+        <div style={{
+          gridColumn: 'span 8', gridRow: 'span 3',
+          background: 'white', borderRadius: 28, padding: 24, overflow: 'hidden',
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+            <div style={{ fontSize: 16, fontWeight: 800, letterSpacing: '-0.01em', fontFamily: "'Bricolage Grotesque', sans-serif" }}>Prochains rendez-vous</div>
+            <button style={{ fontSize: 12, fontWeight: 700, color: '#0D9488', fontFamily: 'inherit' }}>Voir tout →</button>
+          </div>
+          {[
+            { time: '14:30', name: 'Awa Sarr', motif: 'Consultation cardio', dr: 'Dr. Diallo', tone: '#FFE0CC' },
+            { time: '14:45', name: 'Cheikh Ndiaye', motif: 'Suivi diabète', dr: 'Dr. Touré', tone: '#E8F0E5' },
+            { time: '15:00', name: 'Bineta Fall', motif: 'Échographie', dr: 'Dr. Ndiaye', tone: '#E5DFFF' },
+            { time: '15:15', name: 'Modou Diop', motif: 'Vaccination', dr: 'Dr. Sow', tone: '#DBEAFE' },
+          ].map((r, i) => (
+            <div key={i} style={{
+              display: 'flex', alignItems: 'center', gap: 14,
+              padding: '12px 14px', marginBottom: 8, borderRadius: 16,
+              background: r.tone,
+            }}>
+              <div style={{ fontFamily: 'JetBrains Mono', fontSize: 14, fontWeight: 700, color: '#1F2937', minWidth: 50 }}>{r.time}</div>
+              <Avatar name={r.name} size={36}/>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#1F2937' }}>{r.name}</div>
+                <div style={{ fontSize: 11, color: '#6B7280' }}>{r.motif} · {r.dr}</div>
+              </div>
+              <button style={{ width: 36, height: 36, borderRadius: 999, background: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="arrow-right" size={14}/>
+              </button>
+            </div>
+          ))}
+        </div>
+
+        {/* Team mini */}
+        <div style={{
+          gridColumn: 'span 4', gridRow: 'span 3',
+          background: 'linear-gradient(160deg, #1E40AF 0%, #2563EB 100%)',
+          borderRadius: 28, padding: 24, color: 'white', position: 'relative', overflow: 'hidden',
+        }}>
+          <div style={{ position: 'absolute', top: -50, right: -50, width: 180, height: 180, borderRadius: '50%', background: 'rgba(255,255,255,0.08)' }}/>
+          <Badge tone="neutral" size="sm" style={{ background: 'rgba(255,255,255,0.18)', color: 'white' }}>👥 Équipe</Badge>
+          <div style={{ fontSize: 18, fontWeight: 800, marginTop: 16, fontFamily: "'Bricolage Grotesque', sans-serif" }}>Top consultants</div>
+          <div style={{ fontSize: 12, opacity: 0.8, marginBottom: 18 }}>du jour</div>
+          {[
+            { name: 'Dr. A. Diallo', spec: 'Cardio', count: 12 },
+            { name: 'Dr. M. Sow', spec: 'Pédiatre', count: 9 },
+            { name: 'Dr. F. Ndiaye', spec: 'Gynéco', count: 7 },
+          ].map((d, i) => (
+            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+              <Avatar name={d.name} size={32}/>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 700 }}>{d.name}</div>
+                <div style={{ fontSize: 10.5, opacity: 0.7 }}>{d.spec}</div>
+              </div>
+              <div style={{ background: 'rgba(255,255,255,0.18)', padding: '4px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700, fontFamily: 'JetBrains Mono' }}>{d.count}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+window.BentoDashboard = BentoDashboard;
+-->
+
+<!-- variant-dark removed -->
+<!--
+
+const DarkGlassHero = ({ onNavigate }) => {
+  const [activeStat, setActiveStat] = React.useState(0);
+  const stats = [
+    { label: 'Patients suivis', value: '124K', sub: '+18% ce mois' },
+    { label: 'Médecins partenaires', value: '847', sub: '12 spécialités' },
+    { label: 'Délai moyen RDV', value: '2.4j', sub: '−40% en 2025' },
+    { label: 'Téléconsultations', value: '38K', sub: 'ce trimestre' },
+  ];
+
+  React.useEffect(() => {
+    const i = setInterval(() => setActiveStat(s => (s + 1) % 4), 3500);
+    return () => clearInterval(i);
+  }, []);
+
+  return (
+    <div style={{
+      flex: 1, overflow: 'auto', position: 'relative',
+      background: '#06091C',
+      color: '#F0F4FF',
+      fontFamily: "'Plus Jakarta Sans', sans-serif",
+    }}>
+      {/* Aurora background */}
+      <div style={{
+        position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none',
+      }}>
+        <div style={{
+          position: 'absolute', top: '-20%', left: '-10%', width: 700, height: 700,
+          background: 'radial-gradient(circle, rgba(120, 100, 255, 0.35) 0%, transparent 65%)',
+          filter: 'blur(60px)',
+        }}/>
+        <div style={{
+          position: 'absolute', top: '10%', right: '-15%', width: 800, height: 800,
+          background: 'radial-gradient(circle, rgba(20, 200, 200, 0.28) 0%, transparent 60%)',
+          filter: 'blur(80px)',
+        }}/>
+        <div style={{
+          position: 'absolute', bottom: '-30%', left: '20%', width: 900, height: 600,
+          background: 'radial-gradient(circle, rgba(255, 100, 180, 0.18) 0%, transparent 65%)',
+          filter: 'blur(80px)',
+        }}/>
+        {/* grid overlay */}
+        <div style={{
+          position: 'absolute', inset: 0, opacity: 0.4,
+          backgroundImage: 'linear-gradient(rgba(255,255,255,0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.04) 1px, transparent 1px)',
+          backgroundSize: '48px 48px',
+        }}/>
+      </div>
+
+      <div style={{ position: 'relative', zIndex: 1 }}>
+        {/* Nav */}
+        <header style={{
+          padding: '24px 48px', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div style={{
+              width: 36, height: 36, borderRadius: 10,
+              background: 'linear-gradient(135deg, #7C3AED 0%, #06B6D4 100%)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              boxShadow: '0 0 20px rgba(124, 58, 237, 0.5)',
+            }}>
+              <Icon name="heart" size={18} color="white"/>
+            </div>
+            <div style={{ fontSize: 18, fontWeight: 800, letterSpacing: '-0.02em' }}>MediCare 360</div>
+          </div>
+          <nav style={{ display: 'flex', gap: 32, fontSize: 13, fontWeight: 500 }}>
+            {['Plateforme', 'Médecins', 'Patients', 'Pharmacies', 'Tarifs'].map(l => (
+              <a key={l} style={{ color: 'rgba(240, 244, 255, 0.7)', cursor: 'pointer' }}>{l}</a>
+            ))}
+          </nav>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button style={{
+              padding: '10px 18px', borderRadius: 999,
+              background: 'rgba(255,255,255,0.06)', backdropFilter: 'blur(20px)',
+              border: '1px solid rgba(255,255,255,0.12)',
+              color: '#F0F4FF', fontSize: 13, fontWeight: 600, fontFamily: 'inherit',
+            }}>Connexion</button>
+            <button style={{
+              padding: '10px 20px', borderRadius: 999,
+              background: 'linear-gradient(135deg, #7C3AED 0%, #06B6D4 100%)',
+              color: 'white', fontSize: 13, fontWeight: 700, fontFamily: 'inherit',
+              boxShadow: '0 4px 24px rgba(124, 58, 237, 0.4)',
+            }}>Demander une démo</button>
+          </div>
+        </header>
+
+        {/* Hero */}
+        <section style={{ padding: '64px 48px 48px', maxWidth: 1280, margin: '0 auto' }}>
+          {/* Pill announcement */}
+          <div style={{
+            display: 'inline-flex', alignItems: 'center', gap: 10,
+            padding: '6px 14px 6px 6px', borderRadius: 999,
+            background: 'rgba(255,255,255,0.05)', backdropFilter: 'blur(20px)',
+            border: '1px solid rgba(255,255,255,0.12)', marginBottom: 28,
+            fontSize: 12, fontWeight: 600,
+          }}>
+            <span style={{ background: 'linear-gradient(135deg, #7C3AED, #06B6D4)', padding: '3px 10px', borderRadius: 999, fontSize: 10.5, fontWeight: 700 }}>NEW</span>
+            <span style={{ color: 'rgba(240,244,255,0.85)' }}>IA de tri symptômes — disponible en 4 langues locales</span>
+            <Icon name="arrow-right" size={12} color="rgba(240,244,255,0.5)"/>
+          </div>
+
+          <h1 style={{
+            fontSize: 88, fontWeight: 300, lineHeight: 1.02, letterSpacing: '-0.04em',
+            margin: 0, fontFamily: "'Instrument Serif', serif", maxWidth: 1100,
+          }}>
+            La santé connectée,<br/>
+            <span style={{
+              fontStyle: 'italic',
+              background: 'linear-gradient(135deg, #C4B5FD 0%, #67E8F9 60%, #FBCFE8 100%)',
+              WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent',
+            }}>pensée pour l'Afrique.</span>
+          </h1>
+          <p style={{
+            fontSize: 18, lineHeight: 1.6, color: 'rgba(240,244,255,0.65)',
+            margin: '28px 0 40px', maxWidth: 580, fontWeight: 400,
+          }}>
+            Une plateforme unifiée qui relie patients, médecins et pharmacies — du diagnostic au suivi, en présentiel ou à distance.
+          </p>
+
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 64 }}>
+            <button style={{
+              padding: '16px 28px', borderRadius: 999,
+              background: 'linear-gradient(135deg, #7C3AED 0%, #06B6D4 100%)',
+              color: 'white', fontSize: 14, fontWeight: 700, fontFamily: 'inherit',
+              boxShadow: '0 8px 32px rgba(124, 58, 237, 0.45)',
+              display: 'flex', alignItems: 'center', gap: 8,
+            }}>Commencer gratuitement <Icon name="arrow-right" size={14} color="white"/></button>
+            <button style={{
+              padding: '16px 24px', borderRadius: 999,
+              background: 'rgba(255,255,255,0.06)', backdropFilter: 'blur(20px)',
+              border: '1px solid rgba(255,255,255,0.12)',
+              color: '#F0F4FF', fontSize: 14, fontWeight: 600, fontFamily: 'inherit',
+              display: 'flex', alignItems: 'center', gap: 8,
+            }}>
+              <div style={{ width: 24, height: 24, borderRadius: 999, background: 'rgba(255,255,255,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <div style={{ width: 0, height: 0, borderLeft: '6px solid white', borderTop: '4px solid transparent', borderBottom: '4px solid transparent', marginLeft: 2 }}/>
+              </div>
+              Voir la démo (2:14)
+            </button>
+          </div>
+
+          {/* Stats glass row */}
+          <div style={{
+            display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16,
+          }}>
+            {stats.map((s, i) => (
+              <div key={i} style={{
+                padding: 24, borderRadius: 20,
+                background: i === activeStat ? 'rgba(124, 58, 237, 0.12)' : 'rgba(255,255,255,0.04)',
+                backdropFilter: 'blur(24px)',
+                border: `1px solid ${i === activeStat ? 'rgba(167, 139, 250, 0.4)' : 'rgba(255,255,255,0.1)'}`,
+                transition: 'all 0.6s ease',
+                position: 'relative', overflow: 'hidden',
+              }}>
+                {i === activeStat && (
+                  <div style={{
+                    position: 'absolute', top: 0, left: 0, right: 0, height: 1,
+                    background: 'linear-gradient(90deg, transparent, #C4B5FD, transparent)',
+                  }}/>
+                )}
+                <div style={{ fontSize: 11, color: 'rgba(240,244,255,0.5)', fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 8 }}>{s.label}</div>
+                <div style={{ fontSize: 36, fontWeight: 700, letterSpacing: '-0.03em', fontFamily: "'Instrument Serif', serif", fontStyle: 'italic' }}>{s.value}</div>
+                <div style={{ fontSize: 12, color: 'rgba(167, 139, 250, 0.9)', marginTop: 4 }}>{s.sub}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Floating dashboard preview */}
+        <section style={{ padding: '32px 48px 64px', maxWidth: 1280, margin: '0 auto' }}>
+          <div style={{
+            borderRadius: 24, overflow: 'hidden',
+            background: 'rgba(15, 22, 45, 0.6)', backdropFilter: 'blur(30px)',
+            border: '1px solid rgba(255,255,255,0.1)',
+            boxShadow: '0 32px 80px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.05) inset',
+            padding: 24,
+          }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '300px 1fr 280px', gap: 16, height: 380 }}>
+              {/* Sidebar */}
+              <div style={{
+                background: 'rgba(255,255,255,0.03)', borderRadius: 16, padding: 20,
+                border: '1px solid rgba(255,255,255,0.06)',
+              }}>
+                <div style={{ fontSize: 11, color: 'rgba(240,244,255,0.5)', fontWeight: 700, letterSpacing: '0.06em', marginBottom: 12 }}>NAVIGATION</div>
+                {[
+                  { i: 'home', l: 'Tableau de bord', active: true },
+                  { i: 'calendar', l: 'Agenda' },
+                  { i: 'users', l: 'Patients' },
+                  { i: 'file-text', l: 'Dossiers' },
+                  { i: 'pill', l: 'Pharmacie' },
+                  { i: 'bar-chart', l: 'Rapports' },
+                ].map((item, i) => (
+                  <div key={i} style={{
+                    display: 'flex', alignItems: 'center', gap: 12,
+                    padding: '10px 12px', borderRadius: 10, marginBottom: 4,
+                    background: item.active ? 'linear-gradient(90deg, rgba(124,58,237,0.25), transparent)' : 'transparent',
+                    color: item.active ? '#F0F4FF' : 'rgba(240,244,255,0.6)',
+                    fontSize: 13, fontWeight: 600,
+                    borderLeft: item.active ? '2px solid #A78BFA' : '2px solid transparent',
+                  }}>
+                    <Icon name={item.i} size={15} color={item.active ? '#A78BFA' : 'rgba(240,244,255,0.5)'}/>
+                    {item.l}
+                  </div>
+                ))}
+              </div>
+
+              {/* Main chart */}
+              <div style={{
+                background: 'rgba(255,255,255,0.03)', borderRadius: 16, padding: 24,
+                border: '1px solid rgba(255,255,255,0.06)',
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 20 }}>
+                  <div>
+                    <div style={{ fontSize: 11, color: 'rgba(240,244,255,0.5)', fontWeight: 700, letterSpacing: '0.06em' }}>CONSULTATIONS</div>
+                    <div style={{ fontSize: 32, fontWeight: 300, fontFamily: "'Instrument Serif', serif", fontStyle: 'italic', marginTop: 4 }}>2 487</div>
+                    <div style={{ fontSize: 12, color: '#67E8F9' }}>↑ 23.5% sur 30 jours</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 16 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <div style={{ width: 8, height: 8, borderRadius: 999, background: '#A78BFA' }}/>
+                      <span style={{ fontSize: 11, color: 'rgba(240,244,255,0.7)' }}>Présentiel</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <div style={{ width: 8, height: 8, borderRadius: 999, background: '#67E8F9' }}/>
+                      <span style={{ fontSize: 11, color: 'rgba(240,244,255,0.7)' }}>Téléconsult.</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Mini SVG line chart with glow */}
+                <svg viewBox="0 0 600 220" style={{ width: '100%', height: 220 }}>
+                  <defs>
+                    <linearGradient id="darkLineGrad" x1="0" x2="1">
+                      <stop offset="0%" stopColor="#A78BFA"/>
+                      <stop offset="100%" stopColor="#67E8F9"/>
+                    </linearGradient>
+                    <linearGradient id="darkAreaGrad" x1="0" x2="0" y1="0" y2="1">
+                      <stop offset="0%" stopColor="#A78BFA" stopOpacity="0.3"/>
+                      <stop offset="100%" stopColor="#A78BFA" stopOpacity="0"/>
+                    </linearGradient>
+                    <filter id="glow"><feGaussianBlur stdDeviation="3"/></filter>
+                  </defs>
+                  {[40, 80, 120, 160].map(y => (
+                    <line key={y} x1="0" y1={y} x2="600" y2={y} stroke="rgba(255,255,255,0.06)" strokeWidth="1"/>
+                  ))}
+                  <path d="M 0 140 L 60 120 L 120 130 L 180 100 L 240 110 L 300 80 L 360 95 L 420 60 L 480 70 L 540 40 L 600 50 L 600 220 L 0 220 Z"
+                    fill="url(#darkAreaGrad)"/>
+                  <path d="M 0 140 L 60 120 L 120 130 L 180 100 L 240 110 L 300 80 L 360 95 L 420 60 L 480 70 L 540 40 L 600 50"
+                    fill="none" stroke="url(#darkLineGrad)" strokeWidth="2.5" filter="url(#glow)"/>
+                  <path d="M 0 140 L 60 120 L 120 130 L 180 100 L 240 110 L 300 80 L 360 95 L 420 60 L 480 70 L 540 40 L 600 50"
+                    fill="none" stroke="url(#darkLineGrad)" strokeWidth="2"/>
+                  {/* Cyan secondary line */}
+                  <path d="M 0 170 L 60 165 L 120 150 L 180 155 L 240 140 L 300 130 L 360 125 L 420 115 L 480 110 L 540 95 L 600 90"
+                    fill="none" stroke="#67E8F9" strokeWidth="1.5" strokeDasharray="4 4" opacity="0.7"/>
+                  <circle cx="540" cy="40" r="6" fill="#A78BFA"/>
+                  <circle cx="540" cy="40" r="12" fill="#A78BFA" opacity="0.3"/>
+                </svg>
+              </div>
+
+              {/* Right column: quick actions */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{
+                  background: 'linear-gradient(135deg, rgba(124,58,237,0.2), rgba(6,182,212,0.15))',
+                  borderRadius: 16, padding: 18,
+                  border: '1px solid rgba(167, 139, 250, 0.3)',
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                    <div style={{ width: 28, height: 28, borderRadius: 8, background: 'rgba(167,139,250,0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <Icon name="zap" size={14} color="#C4B5FD"/>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'rgba(240,244,255,0.7)', fontWeight: 600, letterSpacing: '0.04em' }}>IA SUGGESTION</div>
+                  </div>
+                  <div style={{ fontSize: 13, lineHeight: 1.4, color: '#F0F4FF' }}>
+                    3 patients à risque de no-show demain. Activer rappels SMS ?
+                  </div>
+                  <button style={{
+                    marginTop: 12, padding: '8px 14px', borderRadius: 999,
+                    background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.15)',
+                    color: '#F0F4FF', fontSize: 11.5, fontWeight: 700, fontFamily: 'inherit',
+                  }}>Activer →</button>
+                </div>
+
+                <div style={{
+                  background: 'rgba(255,255,255,0.03)', borderRadius: 16, padding: 18,
+                  border: '1px solid rgba(255,255,255,0.06)', flex: 1,
+                }}>
+                  <div style={{ fontSize: 11, color: 'rgba(240,244,255,0.5)', fontWeight: 700, letterSpacing: '0.06em', marginBottom: 12 }}>EN LIGNE</div>
+                  {[
+                    { name: 'Dr. A. Diallo', s: 'green' },
+                    { name: 'Dr. M. Sow', s: 'green' },
+                    { name: 'Dr. F. Ndiaye', s: 'amber' },
+                  ].map((d, i) => (
+                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0' }}>
+                      <div style={{ position: 'relative' }}>
+                        <Avatar name={d.name} size={28}/>
+                        <div style={{
+                          position: 'absolute', bottom: -1, right: -1, width: 9, height: 9, borderRadius: 999,
+                          background: d.s === 'green' ? '#10B981' : '#F59E0B',
+                          border: '2px solid #0F162D',
+                        }}/>
+                      </div>
+                      <div style={{ fontSize: 12, fontWeight: 600 }}>{d.name}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Trust bar */}
+          <div style={{
+            marginTop: 48, padding: '24px 0', borderTop: '1px solid rgba(255,255,255,0.08)',
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 32,
+          }}>
+            <div style={{ fontSize: 11, color: 'rgba(240,244,255,0.4)', fontWeight: 600, letterSpacing: '0.08em' }}>UTILISÉ PAR</div>
+            <div style={{ display: 'flex', gap: 48, opacity: 0.5 }}>
+              {['Hôpital Principal', 'Clinique Madeleine', 'Pasteur Dakar', 'CHU Aristide Le Dantec', 'Polyclinique du Plateau'].map(n => (
+                <div key={n} style={{ fontSize: 13, fontWeight: 600, color: 'rgba(240,244,255,0.7)' }}>{n}</div>
+              ))}
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};
+
+window.DarkGlassHero = DarkGlassHero;
+-->
+
+<script type="text/babel" data-presets="react">
+const TWEAK_DEFAULS = {"theme":"default","accentColor":"emerald","primaryHue":220,"primarySaturation":70,"density":"default","radius":"default","headingFont":"Instrument Serif","bodyFont":"Manrope","fontScale":100,"heroVariant":"split","heroOverlay":"gradient","buttonStyle":"gradient","cardStyle":"soft-shadow","iconStyle":"line","navStyle":"horizontal","showHexPattern":true,"showPhotos":true,"borderStyle":"soft","shadowIntensity":"strong","kpiStyle":"icon-top"};
+const ACCENT_PALETTE={teal:{main:'#0D9488',soft:'#CFFAEC',deep:'#0A625B',glow:'rgba(13,148,136,0.28)'},terracotta:{main:'#E07856',soft:'#FCE5DB',deep:'#9A4A2D',glow:'rgba(224,120,86,0.30)'},amber:{main:'#D97706',soft:'#FEF3C7',deep:'#92400E',glow:'rgba(217,119,6,0.28)'},emerald:{main:'#059669',soft:'#D1FAE5',deep:'#065F46',glow:'rgba(5,150,105,0.28)'},rose:{main:'#E11D48',soft:'#FFE4E6',deep:'#9F1239',glow:'rgba(225,29,72,0.28)'},violet:{main:'#7C3AED',soft:'#EDE9FE',deep:'#5B21B6',glow:'rgba(124,58,237,0.28)'},cyan:{main:'#0891B2',soft:'#CFFAFE',deep:'#155E75',glow:'rgba(8,145,178,0.28)'},lime:{main:'#65A30D',soft:'#ECFCCB',deep:'#3F6212',glow:'rgba(101,163,13,0.28)'}};
+const RADIUS_MAP={sharp:{sm:'0px',md:'0px',lg:'0px'},small:{sm:'4px',md:'6px',lg:'10px'},default:{sm:'8px',md:'12px',lg:'16px'},large:{sm:'14px',md:'20px',lg:'28px'},pill:{sm:'20px',md:'999px',lg:'999px'}};
+const SHADOW_MAP={none:{xs:'none',sm:'none',md:'none',lg:'none',xl:'none'},soft:{xs:'0 1px 2px rgba(20,37,107,0.04)',sm:'0 1px 3px rgba(20,37,107,0.06)',md:'0 4px 12px rgba(20,37,107,0.08)',lg:'0 12px 32px rgba(20,37,107,0.10)',xl:'0 24px 56px rgba(20,37,107,0.14)'},strong:{xs:'0 2px 4px rgba(20,37,107,0.10)',sm:'0 4px 8px rgba(20,37,107,0.14)',md:'0 10px 24px rgba(20,37,107,0.18)',lg:'0 20px 48px rgba(20,37,107,0.22)',xl:'0 32px 80px rgba(20,37,107,0.28)'},hard:{xs:'2px 2px 0 rgba(0,0,0,1)',sm:'3px 3px 0 rgba(0,0,0,1)',md:'5px 5px 0 rgba(0,0,0,1)',lg:'8px 8px 0 rgba(0,0,0,1)',xl:'12px 12px 0 rgba(0,0,0,1)'}};
+const FONT_SCALE_MAP={90:0.9,100:1,110:1.1,120:1.2};
+
+const App=()=>{
+  const [tweaks,setTweak]=useTweaks(TWEAK_DEFAULS);
+  const [screen,setScreen]=React.useState('dashboard');
+  React.useEffect(()=>{
+    const root=document.documentElement;
+    const c=ACCENT_PALETTE[tweaks.accentColor]||ACCENT_PALETTE.teal;
+    root.style.setProperty('--accent',c.main);
+    root.style.setProperty('--accent-soft',c.soft);
+    root.style.setProperty('--accent-deep',c.deep);
+    root.style.setProperty('--shadow-glow-teal',`0 8px 24px ${c.glow}`);
+    const h=tweaks.primaryHue,s=tweaks.primarySaturation;
+    root.style.setProperty('--primary-50',`oklch(96% 0.02 ${h})`);
+    root.style.setProperty('--primary-100',`oklch(92% 0.04 ${h})`);
+    root.style.setProperty('--primary-500',`oklch(58% ${0.18*s/70} ${h})`);
+    root.style.setProperty('--primary-700',`oklch(45% ${0.20*s/70} ${h})`);
+    root.style.setProperty('--primary-800',`oklch(38% ${0.18*s/70} ${h})`);
+    root.style.setProperty('--primary-900',`oklch(28% ${0.14*s/70} ${h})`);
+    root.style.setProperty('--shadow-glow-primary',`0 8px 24px oklch(58% ${0.18*s/70} ${h} / 0.32)`);
+    const r=RADIUS_MAP[tweaks.radius]||RADIUS_MAP.default;
+    root.style.setProperty('--radius-sm',r.sm);root.style.setProperty('--radius-md',r.md);root.style.setProperty('--radius-lg',r.lg);root.style.setProperty('--radius-xl',r.lg);
+    const sh=SHADOW_MAP[tweaks.shadowIntensity]||SHADOW_MAP.soft;
+    root.style.setProperty('--shadow-xs',sh.xs);root.style.setProperty('--shadow-sm',sh.sm);root.style.setProperty('--shadow-md',sh.md);root.style.setProperty('--shadow-lg',sh.lg);root.style.setProperty('--shadow-xl',sh.xl);
+    root.style.fontSize=`${(FONT_SCALE_MAP[tweaks.fontScale]||1)*100}%`;
+    root.setAttribute('data-theme',tweaks.theme);root.setAttribute('data-density',tweaks.density);
+    document.body.style.fontFamily=`'${tweaks.bodyFont}', sans-serif`;
+    document.body.style.setProperty('--font-sans',`'${tweaks.bodyFont}', sans-serif`);
+    document.body.style.setProperty('--theme-font-heading',`'${tweaks.headingFont}', sans-serif`);
+  },[tweaks]);
+
+  const screens=[{id:'home',label:'A · Vitrine',icon:'globe'},{id:'dashboard',label:'B · Dashboard',icon:'chart-bar'},{id:'agenda',label:'C · Agenda + DPE',icon:'calendar'},{id:'portal',label:'D · Portail patient',icon:'phone'}];
+
+  const renderScreen=()=>{
+    switch(screen){
+      case 'home': return <HomeVitrine/>;
+      case 'dashboard': return <div style={{display:'flex',flex:1,minHeight:0}}><Sidebar active="dashboard" onNavigate={setScreen}/><Dashboard onNavigate={setScreen}/></div>;
+      case 'agenda': return <div style={{display:'flex',flex:1,minHeight:0}}><Sidebar active="agenda" onNavigate={setScreen}/><Agenda onNavigate={setScreen}/></div>;
+      case 'portal': return <div style={{flex:1,display:'flex'}}><PatientPortal/></div>;
+
+      default: return null;
+    }
+  };
+
+  return (
+    <div style={{height:'100vh',display:'flex',flexDirection:'column',overflow:'hidden'}}>
+      <div style={{height:52,background:'white',borderBottom:'1px solid var(--neutral-200)',display:'flex',alignItems:'center',padding:'0 20px',gap:16,flexShrink:0,boxShadow:'var(--shadow-xs)',zIndex:10}}>
+        <Logo size={26}/>
+        <div style={{width:1,height:24,background:'var(--neutral-200)'}}/>
+        <div style={{display:'flex',gap:2,background:'var(--neutral-50)',padding:3,borderRadius:10}}>
+          {screens.map(s=>(
+            <button key={s.id} onClick={()=>setScreen(s.id)} style={{padding:'6px 12px',borderRadius:7,fontSize:12.5,fontWeight:600,background:screen===s.id?'white':'transparent',color:screen===s.id?'var(--primary-700)':'var(--neutral-600)',boxShadow:screen===s.id?'var(--shadow-xs)':'none',display:'inline-flex',alignItems:'center',gap:6}}>
+              <Icon name={s.icon} size={13}/>{s.label}
+            </button>
+          ))}
+        </div>
+        <div style={{marginLeft:'auto',fontSize:11,color:'var(--neutral-500)'}}>Prototype interactif · {screens.find(s=>s.id===screen)?.label}</div>
+      </div>
+      <div style={{flex:1,overflow:'hidden',display:'flex'}}>{renderScreen()}</div>
+      <TweaksPanel title="Tweaks">
+        <TweakSection label="Direction visuelle">
+          <TweakSelect label="Style global" value={tweaks.theme} onChange={v=>setTweak('theme',v)} options={[{value:'default',label:'🏥 Default — Medical Pro'},{value:'brutalist',label:'📰 Brutalist — Editorial'},{value:'bento',label:'🍱 Bento — Soft Pastel'},{value:'africa',label:'🌍 Africa Modern'},{value:'dark',label:'🌙 Dark Glass'}]}/>
+        </TweakSection>
+        <TweakSection label="Couleurs">
+          <TweakRadio label="Accent" value={tweaks.accentColor} onChange={v=>setTweak('accentColor',v)} options={[{value:'teal',label:'Teal'},{value:'emerald',label:'Émeraude'},{value:'terracotta',label:'Terracotta'},{value:'amber',label:'Ambre'},{value:'rose',label:'Rose'},{value:'violet',label:'Violet'},{value:'cyan',label:'Cyan'},{value:'lime',label:'Lime'}]}/>
+          <TweakSlider label="Teinte primaire" min={0} max={360} step={1} value={tweaks.primaryHue} onChange={v=>setTweak('primaryHue',v)}/>
+          <TweakSlider label="Saturation" min={20} max={100} step={5} value={tweaks.primarySaturation} onChange={v=>setTweak('primarySaturation',v)}/>
+        </TweakSection>
+        <TweakSection label="Forme & espacement">
+          <TweakRadio label="Radius" value={tweaks.radius} onChange={v=>setTweak('radius',v)} options={[{value:'sharp',label:'Sharp'},{value:'small',label:'S'},{value:'default',label:'M'},{value:'large',label:'L'},{value:'pill',label:'Pill'}]}/>
+          <TweakRadio label="Densité" value={tweaks.density} onChange={v=>setTweak('density',v)} options={[{value:'compact',label:'Compact'},{value:'default',label:'Standard'},{value:'comfortable',label:'Aéré'}]}/>
+          <TweakRadio label="Ombres" value={tweaks.shadowIntensity} onChange={v=>setTweak('shadowIntensity',v)} options={[{value:'none',label:'Aucune'},{value:'soft',label:'Douces'},{value:'strong',label:'Fortes'},{value:'hard',label:'Hard'}]}/>
+        </TweakSection>
+        <TweakSection label="Typographie">
+          <TweakSelect label="Police titres" value={tweaks.headingFont} onChange={v=>setTweak('headingFont',v)} options={[{value:'Manrope',label:'Manrope'},{value:'Plus Jakarta Sans',label:'Plus Jakarta Sans'},{value:'Bricolage Grotesque',label:'Bricolage Grotesque'},{value:'DM Sans',label:'DM Sans'},{value:'Instrument Serif',label:'Instrument Serif'},{value:'Space Grotesque',label:'Space Grotesque'}]}/>
+          <TweakSelect label="Police corps" value={tweaks.bodyFont} onChange={v=>setTweak('bodyFont',v)} options={[{value:'Manrope',label:'Manrope'},{value:'Plus Jakarta Sans',label:'Plus Jakarta Sans'},{value:'DM Sans',label:'DM Sans'},{value:'JetBrains Mono',label:'JetBrains Mono'}]}/>
+          <TweakRadio label="Échelle" value={tweaks.fontScale} onChange={v=>setTweak('fontScale',v)} options={[{value:90,label:'90%'},{value:100,label:'100%'},{value:110,label:'110%'},{value:120,label:'120%'}]}/>
+        </TweakSection>
+        <TweakSection label="Hero">
+          <TweakRadio label="Layout" value={tweaks.heroVariant} onChange={v=>setTweak('heroVariant',v)} options={[{value:'split',label:'Split'},{value:'centered',label:'Centré'}]}/>
+          <TweakToggle label="Pattern hexagonal" value={tweaks.showHexPattern} onChange={v=>setTweak('showHexPattern',v)}/>
+          <TweakToggle label="Photos réelles" value={tweaks.showPhotos} onChange={v=>setTweak('showPhotos',v)}/>
+        </TweakSection>
+        <TweakSection label="Composants">
+          <TweakRadio label="Cards" value={tweaks.cardStyle} onChange={v=>setTweak('cardStyle',v)} options={[{value:'soft-shadow',label:'Shadow'},{value:'border',label:'Border'},{value:'flat',label:'Flat'}]}/>
+          <TweakRadio label="KPI cards" value={tweaks.kpiStyle} onChange={v=>setTweak('kpiStyle',v)} options={[{value:'icon-top',label:'Icon top'},{value:'big-number',label:'Big number'},{value:'minimal',label:'Minimal'}]}/>
+        </TweakSection>
+      </TweaksPanel>
+    </div>
+  );
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
