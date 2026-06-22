@@ -441,6 +441,124 @@ export async function sendTeleconsultLink(opts: TeleconsultEmailOptions): Promis
   });
 }
 
+// ── Email facture PDF ─────────────────────────────────────────────────────────
+
+export interface InvoiceEmailOptions {
+  to:            string;
+  firstName:     string;
+  invoiceNumber: string;
+  totalAmount:   number;
+  currency?:     string;
+  clinicName:    string;
+  pdfBuffer:     Buffer;
+}
+
+export async function sendInvoiceEmail(opts: InvoiceEmailOptions): Promise<void> {
+  const { to, firstName, invoiceNumber, totalAmount, currency = 'XOF', clinicName, pdfBuffer } = opts;
+  const fmtAmount = totalAmount.toLocaleString('fr-FR') + ' ' + currency;
+
+  const html = apptEmailShell(
+    clinicName,
+    apptHeader(clinicName, '#1E40AF', '📄', 'Votre facture'),
+    `<h2 style="margin:0 0 8px;font-size:21px;font-weight:800;color:#0f172a;">Facture ${invoiceNumber}</h2>
+    <p style="margin:0 0 24px;color:#64748b;font-size:15px;line-height:1.6;">
+      Bonjour <strong>${firstName}</strong>, veuillez trouver ci-joint votre facture <strong>${invoiceNumber}</strong> d'un montant de <strong>${fmtAmount}</strong>.
+    </p>
+    <table width="100%" cellpadding="0" cellspacing="0" style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;margin-bottom:28px;">
+      <tr><td style="padding:16px 20px;">
+        <p style="margin:0;font-size:13px;color:#075985;line-height:1.5;">
+          <strong>📎 Facture en pièce jointe</strong><br>
+          Votre facture est disponible en format PDF. Conservez ce document pour vos dossiers.
+        </p>
+      </td></tr>
+    </table>
+    <p style="margin:24px 0 0;font-size:13px;color:#94a3b8;text-align:center;">
+      Pour toute question, contactez le secrétariat médical.
+    </p>`,
+  );
+
+  const transporter = createTransporter();
+  if (!transporter) {
+    console.log(`\n${'─'.repeat(58)}`);
+    console.log(`📧  [DEV] FACTURE PDF → ${to}`);
+    console.log(`  Patient : ${firstName}`);
+    console.log(`  Facture : ${invoiceNumber}  |  ${fmtAmount}`);
+    console.log('─'.repeat(58) + '\n');
+    return;
+  }
+
+  await transporter.sendMail({
+    from:    `"${clinicName}" <${process.env.SMTP_FROM || process.env.SMTP_USER}>`,
+    to,
+    subject: `${clinicName} — Facture ${invoiceNumber}`,
+    html,
+    attachments: [{
+      filename:    `${invoiceNumber}.pdf`,
+      content:     pdfBuffer,
+      contentType: 'application/pdf',
+    }],
+  });
+}
+
+// ── Email de réinitialisation de mot de passe ─────────────────────────────────
+
+export interface PasswordResetEmailOptions {
+  to:         string;
+  firstName:  string;
+  resetUrl:   string;
+  clinicName: string;
+}
+
+export async function sendPasswordResetEmail(opts: PasswordResetEmailOptions): Promise<void> {
+  const { to, firstName, resetUrl, clinicName } = opts;
+  const html = `<!DOCTYPE html><html lang="fr"><body style="margin:0;padding:0;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:40px 20px;">
+    <tr><td align="center">
+      <table width="520" cellpadding="0" cellspacing="0" style="background:white;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
+        <tr><td style="background:linear-gradient(135deg,#1E40AF 0%,#0D9488 100%);padding:36px 48px;text-align:center;">
+          <h1 style="margin:0;color:white;font-size:22px;font-weight:800;">${clinicName}</h1>
+          <p style="margin:8px 0 0;color:rgba(255,255,255,0.8);font-size:14px;">Réinitialisation de mot de passe</p>
+        </td></tr>
+        <tr><td style="padding:40px 48px;">
+          <h2 style="margin:0 0 12px;font-size:20px;color:#0f172a;">Bonjour ${firstName},</h2>
+          <p style="color:#64748b;font-size:15px;line-height:1.6;margin:0 0 28px;">
+            Vous avez demandé la réinitialisation de votre mot de passe. Cliquez sur le bouton ci-dessous.<br>
+            Ce lien est valable <strong>30 minutes</strong>.
+          </p>
+          <table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
+            <a href="${resetUrl}" style="display:inline-block;background:linear-gradient(135deg,#1E40AF,#0D9488);color:white;text-decoration:none;padding:14px 40px;border-radius:10px;font-size:15px;font-weight:700;">
+              Réinitialiser mon mot de passe →
+            </a>
+          </td></tr></table>
+          <p style="margin:24px 0 0;font-size:13px;color:#94a3b8;text-align:center;">
+            Si vous n'avez pas demandé cette réinitialisation, ignorez cet email.<br>
+            Votre mot de passe ne sera pas modifié.
+          </p>
+        </td></tr>
+        <tr><td style="background:#f8fafc;padding:18px 48px;border-top:1px solid #e2e8f0;">
+          <p style="margin:0;font-size:12px;color:#94a3b8;text-align:center;">© ${new Date().getFullYear()} ${clinicName}</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+  </body></html>`;
+
+  const transporter = createTransporter();
+  if (!transporter) {
+    console.log(`\n${'─'.repeat(58)}`);
+    console.log(`📧  [DEV] RESET PASSWORD → ${to}`);
+    console.log(`  Lien : ${resetUrl}`);
+    console.log('─'.repeat(58) + '\n');
+    return;
+  }
+  await transporter.sendMail({
+    from:    `"${clinicName}" <${process.env.SMTP_FROM || process.env.SMTP_USER}>`,
+    to,
+    subject: `${clinicName} — Réinitialisation de votre mot de passe`,
+    html,
+  });
+}
+
 // ── Email de notification changement de mot de passe ─────────────────────────
 
 export async function sendPasswordChangedEmail(to: string, firstName: string, clinicName: string): Promise<void> {

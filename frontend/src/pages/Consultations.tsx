@@ -10,6 +10,7 @@ import {
 } from '../services/consultations';
 import { getPatientDocuments, downloadDocumentFile } from '../services/patients';
 import type { PatientDocument } from '../types';
+import { exportCSV, csvFilename } from '../utils/csv';
 
 // ── Constantes d'affichage ────────────────────────────────────────────────────
 
@@ -25,7 +26,7 @@ const TYPE_TONE: Record<string, string> = {
   consultation:    'primary',
   'follow-up':     'teal',
   exam:            'info',
-  teleconsultation:'accent',
+  teleconsultation:'info',
   emergency:       'danger',
 };
 
@@ -83,9 +84,9 @@ function ConsultationCard({
 }) {
   const pat     = consultation.patient;
   const doc     = consultation.doctor;
-  const patName = `${pat.user.firstName} ${pat.user.lastName}`;
-  const drName  = `Dr. ${doc.user.firstName} ${doc.user.lastName}`;
-  const age     = calcAge(pat.dateOfBirth);
+  const patName = pat?.user ? `${pat.user.firstName} ${pat.user.lastName}` : 'Patient inconnu';
+  const drName  = doc?.user ? `Dr. ${doc.user.firstName} ${doc.user.lastName}` : 'Médecin inconnu';
+  const age     = calcAge(pat?.dateOfBirth);
   const hasPx   = consultation.prescriptions.length > 0;
   const hasFollowUp = !!consultation.followUpDate;
 
@@ -310,6 +311,18 @@ function ConsultationDetail({
           >
             <Icon name="package" size={12} color="var(--success-600)"/>
             Dispenser médicaments
+          </button>
+          <button
+            onClick={() => navigate('/imagerie', { state: { prescribeFor: {
+              patientId:      pat._id,
+              patientName:    `${pat.user.firstName} ${pat.user.lastName}`,
+              doctorId:       doc._id,
+              consultationId: consultation._id,
+            }}})}
+            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 8, background: 'var(--info-50)', border: '1.5px solid var(--info-200)', color: 'var(--info-700)', cursor: 'pointer', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }}
+          >
+            <Icon name="camera" size={12} color="var(--info-600)"/>
+            Prescrire imagerie
           </button>
           <button
             onClick={() => navigate('/billing', { state: { invoiceFor: {
@@ -580,6 +593,29 @@ export default function Consultations() {
     };
   }, [consultations, total]);
 
+  const handleExportConsultations = () => {
+    const TYPE_FR: Record<string, string> = {
+      consultation: 'Consultation', 'follow-up': 'Suivi',
+      exam: 'Examen', teleconsultation: 'Téléconsultation', emergency: 'Urgence',
+    };
+    exportCSV(csvFilename('consultations'), [
+      'Date', 'Patient', 'Médecin', 'Type', 'Motif', 'Diagnostic', 'Traitement', 'Ordonnances', 'Suivi prévu',
+    ], filtered.map(c => {
+      const pat = c.patient?.user ? `${c.patient.user.firstName} ${c.patient.user.lastName}` : 'Inconnu';
+      const dr  = c.doctor?.user  ? `Dr. ${c.doctor.user.firstName} ${c.doctor.user.lastName}` : 'Inconnu';
+      return [
+        new Date(c.date).toLocaleDateString('fr-FR'),
+        pat, dr,
+        TYPE_FR[c.type] ?? c.type,
+        c.chiefComplaint ?? (c.appointment as any)?.motif ?? '',
+        c.diagnosis ?? '',
+        c.treatment ?? '',
+        c.prescriptions?.length ?? 0,
+        c.followUpDate ? new Date(c.followUpDate).toLocaleDateString('fr-FR') : '',
+      ];
+    }));
+  };
+
   return (
     <div style={{ display: 'flex', height: '100%', overflow: 'hidden', background: 'var(--neutral-50)' }}>
 
@@ -650,9 +686,20 @@ export default function Consultations() {
             {TYPES_ALL.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
           </select>
 
-          {/* Compteur résultats */}
-          <div style={{ marginLeft: 'auto', fontSize: 12.5, color: 'var(--neutral-400)', fontWeight: 500 }}>
-            {loading ? '' : `${filtered.length} résultat${filtered.length !== 1 ? 's' : ''}`}
+          {/* Compteur résultats + export */}
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ fontSize: 12.5, color: 'var(--neutral-400)', fontWeight: 500 }}>
+              {loading ? '' : `${filtered.length} résultat${filtered.length !== 1 ? 's' : ''}`}
+            </span>
+            {!isPatient && filtered.length > 0 && (
+              <button
+                onClick={handleExportConsultations}
+                style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '6px 12px', borderRadius: 8, cursor: 'pointer', fontSize: 12.5, fontWeight: 600, border: '1.5px solid var(--neutral-200)', background: 'white', color: 'var(--neutral-600)' }}
+              >
+                <Icon name="download" size={12}/>
+                CSV
+              </button>
+            )}
           </div>
         </div>
 

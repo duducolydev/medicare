@@ -39,6 +39,11 @@ export interface IModules {
   morgue:            boolean;
 }
 
+export interface ILandingStat {
+  value: string;
+  label: string;
+}
+
 export interface ISettings extends Document {
   // Identité
   structureName:      string;
@@ -97,16 +102,26 @@ export interface ISettings extends Document {
     lockoutDuration:     number;
   };
 
+  landing?: {
+    heroDescription?: string;
+    heroStats?:       ILandingStat[];
+    aboutTitle?:      string;
+    aboutText?:       string;
+    ctaSubtitle?:     string;
+    footerTagline?:   string;
+    featuredDoctors?: mongoose.Types.ObjectId[];
+  };
+
   isConfigured: boolean;
 }
 
 const modulesDefaults: IModules = {
-  dpe: true, admissions: true, hospitalisation: false, urgences: false,
+  dpe: true, admissions: true, hospitalisation: true, urgences: false,
   agenda: true, consultations: true, teleconsultation: true,
   bloc: false, maternite: false, laboratoire: true, imagerie: false,
   pharmacie: true, soinsInfirmiers: false, facturation: true, paiements: true,
-  assurances: true, comptabilite: false, approvisionnement: false,
-  personnel: true, planning: false, conges: false, analytique: true,
+  assurances: true, comptabilite: false, approvisionnement: true,
+  personnel: true, planning: true, conges: false, analytique: true,
   rapports: true, qualite: false, notifications: true, messagerie: true,
   portailPatient: true, equipements: false, transport: false, morgue: false,
 };
@@ -170,6 +185,23 @@ const settingsSchema = new Schema<ISettings>(
       twoFactorEnabled:    { type: Boolean, default: false },
       maxLoginAttempts:    { type: Number, default: 5   },
       lockoutDuration:     { type: Number, default: 30  },
+    },
+    landing: {
+      heroDescription: { type: String, default: 'Prenez rendez-vous en ligne avec plus de 60 médecins spécialistes, consultez en téléconsultation et gérez votre dossier médical où que vous soyez.' },
+      heroStats: {
+        type: [{ value: { type: String }, label: { type: String } }],
+        default: [
+          { value: '60+',  label: 'Médecins'     },
+          { value: '24/7', label: 'Urgences'     },
+          { value: '15K+', label: 'Patients'     },
+          { value: '98%',  label: 'Satisfaction' },
+        ],
+      },
+      aboutTitle:    { type: String, default: 'Notre engagement, votre santé.' },
+      aboutText:     { type: String, default: "Depuis notre création, nous mettons la santé de nos patients au cœur de chaque décision. Notre équipe pluridisciplinaire œuvre chaque jour pour offrir des soins de qualité, accessibles à tous, dans un environnement moderne et humain." },
+      ctaSubtitle:   { type: String, default: 'Premier RDV ? Bénéficiez de 20% sur votre consultation.' },
+      footerTagline: { type: String, default: "Plateforme de santé connectée pour les cliniques et hôpitaux d'Afrique de l'Ouest." },
+      featuredDoctors: [{ type: Schema.Types.ObjectId, ref: 'Doctor' }],
     },
     isConfigured: { type: Boolean, default: false },
   },

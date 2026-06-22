@@ -93,3 +93,9 @@ export const createAgendaAppointment = (
 
 export const sendTeleconsultEmail = (id: string): Promise<{ message: string; joinUrl: string }> =>
   api.post(`/appointments/${id}/send-teleconsult`).then(r => r.data);
+
+export const fetchJitsiToken = (id: string): Promise<{ token: string; room: string; domain: string }> =>
+  api.get(`/appointments/${id}/jitsi-token`).then(r => r.data);
+
+export const fetchPatientJitsiUrl = (id: string): Promise<{ url: string }> =>
+  api.get(`/appointments/${id}/patient-jitsi-token`).then(r => r.data);

@@ -10,6 +10,7 @@ import { User }                  from '../models/user.model';
 import { Settings }              from '../models/settings.model';
 import { AppError }              from '../middlewares/error.middleware';
 import type { IInvoiceLine, InvoiceLineType } from '../models/invoice.model';
+import { sendInvoiceEmail } from '../services/email.service';
 
 // ── Populate ──────────────────────────────────────────────────────────────────
 
@@ -253,7 +254,30 @@ export const sendInvoice = async (req: Request, res: Response, next: NextFunctio
     if (inv.status !== 'draft') throw new AppError('Seule une facture en brouillon peut être envoyée.', 400);
     inv.status = 'sent'; inv.sentAt = new Date();
     await inv.save();
-    res.json({ invoice: await Invoice.findById(inv._id).populate(INVOICE_POPULATE as any) });
+
+    const populated = await Invoice.findById(inv._id).populate(INVOICE_POPULATE as any);
+    res.json({ invoice: populated });
+
+    // Email asynchrone avec PDF en pièce jointe
+    setImmediate(async () => {
+      try {
+        const patUser = (populated?.patient as any)?.user;
+        if (!patUser?.email) return;
+        const settings  = await Settings.findOne();
+        const pdfBuffer = await buildInvoicePdfBuffer(populated, settings);
+        await sendInvoiceEmail({
+          to:            patUser.email,
+          firstName:     patUser.firstName,
+          invoiceNumber: inv.invoiceNumber,
+          totalAmount:   inv.totalAmount,
+          currency:      settings?.currency ?? 'XOF',
+          clinicName:    settings?.structureName ?? 'MediCare 360',
+          pdfBuffer,
+        });
+      } catch (e) {
+        console.error('[Email] Erreur envoi facture:', e);
+      }
+    });
   } catch (err) { next(err); }
 };
 
@@ -299,6 +323,165 @@ export const getPatientInvoices = async (req: Request, res: Response, next: Next
   } catch (err) { next(err); }
 };
 
+// ── PDF builder (shared by download + email) ──────────────────────────────────
+
+async function buildInvoicePdfBuffer(invoice: any, settings: any): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const clinicName    = settings?.structureName ?? 'MediCare 360';
+    const clinicLogo    = settings?.logo;
+    const clinicType    = settings?.structureType;
+    const clinicAgr     = settings?.registrationNumber;
+    const clinicSlogan  = settings?.slogan;
+    const clinicAddress = [settings?.address?.street, settings?.address?.city, settings?.address?.country].filter(Boolean).join(', ');
+    const clinicContact = [...(settings?.phones ?? []), settings?.email].filter(Boolean).join('  |  ');
+
+    const fmtPrice = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' XOF';
+    const fmtDate  = (d?: any)   => d ? new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—';
+
+    const STATUS_LABEL: Record<string, string> = { draft: 'BROUILLON', sent: 'ENVOYÉE', paid: 'PAYÉE', cancelled: 'ANNULÉE' };
+    const STATUS_COLOR: Record<string, string> = { draft: '#d97706', sent: '#2563eb', paid: '#16a34a', cancelled: '#dc2626' };
+    const TYPE_LABEL:   Record<string, string> = { consultation: 'Consultation', lab: 'Analyse', pharmacy: 'Pharmacie', other: 'Autre' };
+    const TYPE_COLOR:   Record<string, string> = { consultation: '#2563eb', lab: '#0d9488', pharmacy: '#16a34a', other: '#6b7280' };
+    const PAY_LABEL:    Record<string, string> = { cash: 'Espèces', mobile_money: 'Mobile Money', insurance: 'Assurance', card: 'Carte bancaire', autre: 'Autre' };
+    const STRUCT_LABEL: Record<string, string> = {
+      cabinet: 'Cabinet médical', clinique: 'Clinique', hopital: 'Hôpital',
+      'centre-sante': 'Centre de santé', dispensaire: 'Dispensaire',
+      polyclinique: 'Polyclinique', laboratoire: 'Laboratoire', pharmacie: 'Pharmacie',
+    };
+
+    const doc    = new PDFDocument({ size: 'A4', margin: 50, autoFirstPage: true });
+    const chunks: Buffer[] = [];
+    doc.on('data',  c => chunks.push(c));
+    doc.on('end',   () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+
+    const L = 50, R = 545.28, W = R - L;
+    const pat     = invoice.patient as any;
+    const patName = `${pat.user.firstName} ${pat.user.lastName}`;
+    const cb      = invoice.createdBy as any;
+
+    // Header
+    let nameX = L;
+    if (clinicLogo) {
+      try {
+        const b64 = clinicLogo.includes(',') ? clinicLogo.split(',')[1] : clinicLogo;
+        doc.image(Buffer.from(b64, 'base64'), L, 46, { height: 50 });
+        nameX = L + 60;
+      } catch { /* logo invalide : ignoré */ }
+    }
+    const rightReserved = 130;
+    const leftW = R - nameX - rightReserved;
+    doc.fillColor('#1e3a5f').fontSize(17).font('Helvetica-Bold')
+      .text(clinicName.toUpperCase(), nameX, 48, { width: leftW, lineBreak: false });
+    let infoY = 68;
+    const metaLine = [clinicType ? (STRUCT_LABEL[clinicType] ?? clinicType) : '', clinicAgr ? `Agr. ${clinicAgr}` : ''].filter(Boolean).join('  ·  ');
+    if (metaLine)    { doc.fillColor('#6b7280').fontSize(8).font('Helvetica').text(metaLine, nameX, infoY, { width: leftW, lineBreak: false }); infoY += 12; }
+    if (clinicSlogan){ doc.fillColor('#6b7280').fontSize(8).font('Helvetica').text(clinicSlogan, nameX, infoY, { width: leftW, lineBreak: false }); infoY += 12; }
+    if (clinicAddress){ doc.fillColor('#9ca3af').fontSize(7.5).font('Helvetica').text(clinicAddress, nameX, infoY, { width: leftW, lineBreak: false }); infoY += 11; }
+    if (clinicContact){ doc.fillColor('#9ca3af').fontSize(7.5).font('Helvetica').text(clinicContact, nameX, infoY, { width: leftW, lineBreak: false }); }
+    doc.fillColor('#1d4ed8').fontSize(20).font('Helvetica-Bold').text('FACTURE', L, 50, { width: W, align: 'right', lineBreak: false });
+    doc.fillColor('#374151').fontSize(11).font('Helvetica-Bold').text(invoice.invoiceNumber, L, 74, { width: W, align: 'right', lineBreak: false });
+    doc.fillColor('#9ca3af').fontSize(9).font('Helvetica').text(`Emise le ${fmtDate(invoice.createdAt)}`, L, 88, { width: W, align: 'right', lineBreak: false });
+    doc.moveTo(L, 108).lineTo(R, 108).strokeColor('#e5e7eb').lineWidth(1).stroke();
+
+    // Patient + statut
+    doc.fillColor('#9ca3af').fontSize(7.5).font('Helvetica-Bold').text('PATIENT', L, 120, { lineBreak: false });
+    doc.fillColor('#111827').fontSize(14).font('Helvetica-Bold').text(patName, L, 132, { lineBreak: false });
+    let patY = 150;
+    if (pat.patientId)  { doc.fillColor('#6b7280').fontSize(9).font('Helvetica').text(`N° patient : ${pat.patientId}`, L, patY, { lineBreak: false }); patY += 14; }
+    if (pat.user.phone) { doc.fillColor('#9ca3af').fontSize(9).text(pat.user.phone, L, patY, { lineBreak: false }); patY += 14; }
+    if (pat.user.email) { doc.fillColor('#9ca3af').fontSize(9).text(pat.user.email, L, patY, { lineBreak: false }); }
+    const sX = 360;
+    doc.fillColor('#9ca3af').fontSize(7.5).font('Helvetica-Bold').text('STATUT', sX, 120, { lineBreak: false });
+    doc.fillColor(STATUS_COLOR[invoice.status] ?? '#374151').fontSize(13).font('Helvetica-Bold').text(STATUS_LABEL[invoice.status] ?? invoice.status, sX, 132, { lineBreak: false });
+    if (cb)              { doc.fillColor('#6b7280').fontSize(9).font('Helvetica').text(`Etablie par : ${cb.firstName} ${cb.lastName}`, sX, 150, { lineBreak: false }); }
+    if (invoice.paidAt)  { doc.fillColor('#16a34a').fontSize(9).text(`Payee le : ${fmtDate(invoice.paidAt)}`, sX, 164, { lineBreak: false }); }
+    else if (invoice.sentAt){ doc.fillColor('#2563eb').fontSize(9).text(`Envoyee le : ${fmtDate(invoice.sentAt)}`, sX, 164, { lineBreak: false }); }
+    doc.moveTo(L, 195).lineTo(R, 195).strokeColor('#e5e7eb').lineWidth(1).stroke();
+
+    // Lignes
+    const C  = { desc: L + 4, qty: 292, unit: 332, total: 414, type: 484 };
+    const CW = { desc: 228, qty: 34, unit: 76, total: 64, type: 58 };
+    doc.rect(L, 202, W, 22).fillColor('#f3f4f6').fill();
+    doc.fillColor('#6b7280').fontSize(8).font('Helvetica-Bold');
+    doc.text('DESCRIPTION', C.desc, 210, { width: CW.desc,  lineBreak: false });
+    doc.text('QTE',         C.qty,  210, { width: CW.qty,   align: 'center', lineBreak: false });
+    doc.text('P.U.',        C.unit, 210, { width: CW.unit,  align: 'right',  lineBreak: false });
+    doc.text('TOTAL',       C.total, 210, { width: CW.total, align: 'right', lineBreak: false });
+    doc.text('TYPE',        C.type, 210, { width: CW.type,  lineBreak: false });
+    let y = 224;
+    for (let i = 0; i < invoice.lines.length; i++) {
+      const line = invoice.lines[i];
+      if (y > 700) { doc.addPage(); y = 50; }
+      if (i % 2 === 1) { doc.rect(L, y, W, 24).fillColor('#f9fafb').fill(); }
+      const desc = line.description.length > 46 ? line.description.slice(0, 43) + '...' : line.description;
+      doc.fillColor('#1f2937').fontSize(9.5).font('Helvetica').text(desc, C.desc, y + 7, { width: CW.desc, lineBreak: false });
+      doc.fillColor('#6b7280').fontSize(9).text(String(line.quantity), C.qty, y + 7, { width: CW.qty, align: 'center', lineBreak: false });
+      doc.fillColor('#374151').fontSize(9).text(fmtPrice(line.unitPrice), C.unit, y + 7, { width: CW.unit, align: 'right', lineBreak: false });
+      doc.fillColor('#111827').fontSize(9).font('Helvetica-Bold').text(fmtPrice(line.totalPrice), C.total, y + 7, { width: CW.total, align: 'right', lineBreak: false });
+      doc.fillColor(TYPE_COLOR[line.type] ?? '#6b7280').fontSize(8.5).font('Helvetica').text(TYPE_LABEL[line.type] ?? line.type, C.type, y + 7, { width: CW.type, lineBreak: false });
+      y += 24;
+      doc.moveTo(L, y).lineTo(R, y).strokeColor('#f3f4f6').lineWidth(0.5).stroke();
+    }
+
+    // Totaux
+    y += 12;
+    doc.moveTo(L, y).lineTo(R, y).strokeColor('#e5e7eb').lineWidth(1).stroke();
+    y += 10;
+    const tLabelX = 340, tValX = R - 115, tLabelW = 110, tValW = 115;
+    if (invoice.discount > 0) {
+      doc.fillColor('#6b7280').fontSize(10).font('Helvetica').text('Sous-total :', tLabelX, y, { width: tLabelW, lineBreak: false });
+      doc.fillColor('#1f2937').fontSize(10).text(fmtPrice(invoice.subtotal), tValX, y, { width: tValW, align: 'right', lineBreak: false });
+      y += 18;
+      const discountLabel = (invoice as any).insuranceCoverage ? 'Prise en charge :' : 'Remise :';
+      doc.fillColor('#16a34a').fontSize(10).font('Helvetica').text(discountLabel, tLabelX, y, { width: tLabelW, lineBreak: false });
+      doc.fillColor('#16a34a').fontSize(10).text(`-${fmtPrice(invoice.discount)}`, tValX, y, { width: tValW, align: 'right', lineBreak: false });
+      y += 12;
+      doc.moveTo(tLabelX, y + 2).lineTo(R, y + 2).strokeColor('#d1d5db').lineWidth(0.5).stroke();
+      y += 8;
+    }
+    doc.fillColor('#111827').fontSize(12).font('Helvetica-Bold').text('TOTAL TTC :', tLabelX, y, { width: tLabelW, lineBreak: false });
+    doc.fillColor('#1d4ed8').fontSize(13).font('Helvetica-Bold').text(fmtPrice(invoice.totalAmount), tValX, y, { width: tValW, align: 'right', lineBreak: false });
+    y += 32;
+
+    // Assurance + paiement + notes
+    if (invoice.paymentMethod || (invoice as any).insuranceProvider || invoice.notes) {
+      doc.moveTo(L, y).lineTo(R, y).strokeColor('#e5e7eb').lineWidth(0.5).stroke();
+      y += 12;
+      const insProvider = (invoice as any).insuranceProvider as string | undefined;
+      const insCoverage = (invoice as any).insuranceCoverage as number | undefined;
+      if (insProvider && insCoverage) {
+        const insAmt = Math.round((invoice.subtotal * insCoverage) / 100);
+        doc.rect(L, y - 2, W, 34).fillColor('#eff6ff').fill();
+        doc.fillColor('#1d4ed8').fontSize(9).font('Helvetica-Bold')
+          .text(`PRISE EN CHARGE ${insProvider.toUpperCase()} - ${insCoverage}%`, L + 4, y + 2, { lineBreak: false });
+        doc.fillColor('#1e40af').fontSize(9).font('Helvetica')
+          .text(`Part assureur : ${fmtPrice(insAmt)}`, L + 4, y + 15, { lineBreak: false });
+        doc.fillColor('#1e40af').fontSize(9)
+          .text(`Part patient : ${fmtPrice(invoice.totalAmount)}`, L + 200, y + 15, { lineBreak: false });
+        y += 44;
+      }
+      if (invoice.paymentMethod) {
+        doc.fillColor('#6b7280').fontSize(9).font('Helvetica').text('Mode de paiement : ', L, y, { continued: true });
+        doc.fillColor('#1f2937').font('Helvetica-Bold').text(PAY_LABEL[invoice.paymentMethod] ?? invoice.paymentMethod);
+        y += 18;
+      }
+      if (invoice.notes) {
+        doc.fillColor('#6b7280').fontSize(9).font('Helvetica').text('Notes : ', L, y, { continued: true });
+        doc.fillColor('#374151').font('Helvetica').text(invoice.notes);
+        y += 18;
+      }
+    }
+
+    // Footer
+    doc.moveTo(L, 762).lineTo(R, 762).strokeColor('#e5e7eb').lineWidth(0.5).stroke();
+    doc.fillColor('#9ca3af').fontSize(8).font('Helvetica')
+      .text(`${clinicName}  .  ${invoice.invoiceNumber}  .  Document genere le ${fmtDate(new Date())}`, L, 770, { width: W, align: 'center', lineBreak: false });
+
+    doc.end();
+  });
+}
+
 // GET /billing/invoices/:id/pdf
 export const downloadInvoicePDF = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -325,191 +508,11 @@ export const downloadInvoicePDF = async (req: Request, res: Response, next: Next
       }
     }
 
-    // ── Paramètres clinique ───────────────────────────────────────────────
-    const settings = await Settings.findOne();
-    const clinicName    = settings?.structureName ?? 'MediCare 360';
-    const clinicLogo    = settings?.logo;
-    const clinicType    = settings?.structureType;
-    const clinicAgr     = settings?.registrationNumber;
-    const clinicSlogan  = settings?.slogan;
-    const clinicAddress = [settings?.address?.street, settings?.address?.city, settings?.address?.country].filter(Boolean).join(', ');
-    const clinicContact = [...(settings?.phones ?? []), settings?.email].filter(Boolean).join('  |  ');
-
-    // ── Helpers ──────────────────────────────────────────────────────────
-    const fmtPrice = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' XOF';
-    const fmtDate  = (d?: any)   => d ? new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—';
-
-    const STATUS_LABEL: Record<string, string> = { draft: 'BROUILLON', sent: 'ENVOYÉE', paid: 'PAYÉE', cancelled: 'ANNULÉE' };
-    const STATUS_COLOR: Record<string, string> = { draft: '#d97706', sent: '#2563eb', paid: '#16a34a', cancelled: '#dc2626' };
-    const TYPE_LABEL:   Record<string, string> = { consultation: 'Consultation', lab: 'Analyse', pharmacy: 'Pharmacie', other: 'Autre' };
-    const TYPE_COLOR:   Record<string, string> = { consultation: '#2563eb', lab: '#0d9488', pharmacy: '#16a34a', other: '#6b7280' };
-    const PAY_LABEL:    Record<string, string> = { cash: 'Espèces', mobile_money: 'Mobile Money', insurance: 'Assurance', card: 'Carte bancaire', autre: 'Autre' };
-
-    // ── PDF setup ─────────────────────────────────────────────────────────
-    const doc  = new PDFDocument({ size: 'A4', margin: 50, autoFirstPage: true });
-    const L = 50, R = 545.28, W = R - L;
+    const settings   = await Settings.findOne();
+    const pdfBuffer  = await buildInvoicePdfBuffer(invoice, settings);
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${invoice.invoiceNumber}.pdf"`);
-    doc.pipe(res);
-
-    const pat     = invoice.patient as any;
-    const patName = `${pat.user.firstName} ${pat.user.lastName}`;
-    const cb      = invoice.createdBy as any;
-
-    // ── Header ────────────────────────────────────────────────────────────
-    const STRUCT_LABEL: Record<string, string> = {
-      cabinet: 'Cabinet médical', clinique: 'Clinique', hopital: 'Hôpital',
-      'centre-sante': 'Centre de santé', dispensaire: 'Dispensaire',
-      polyclinique: 'Polyclinique', laboratoire: 'Laboratoire', pharmacie: 'Pharmacie',
-    };
-    let nameX = L;
-    if (clinicLogo) {
-      try {
-        const b64 = clinicLogo.includes(',') ? clinicLogo.split(',')[1] : clinicLogo;
-        doc.image(Buffer.from(b64, 'base64'), L, 46, { height: 50 });
-        nameX = L + 60;
-      } catch { /* logo invalide : on ignore */ }
-    }
-    const rightReserved = 130;
-    const leftW = R - nameX - rightReserved;
-    doc.fillColor('#1e3a5f').fontSize(17).font('Helvetica-Bold')
-      .text(clinicName.toUpperCase(), nameX, 48, { width: leftW, lineBreak: false });
-    let infoY = 68;
-    const metaLine = [
-      clinicType ? (STRUCT_LABEL[clinicType] ?? clinicType) : '',
-      clinicAgr  ? `Agr. ${clinicAgr}` : '',
-    ].filter(Boolean).join('  ·  ');
-    if (metaLine) {
-      doc.fillColor('#6b7280').fontSize(8).font('Helvetica')
-        .text(metaLine, nameX, infoY, { width: leftW, lineBreak: false });
-      infoY += 12;
-    }
-    if (clinicSlogan) {
-      doc.fillColor('#6b7280').fontSize(8).font('Helvetica')
-        .text(clinicSlogan, nameX, infoY, { width: leftW, lineBreak: false });
-      infoY += 12;
-    }
-    if (clinicAddress) {
-      doc.fillColor('#9ca3af').fontSize(7.5).font('Helvetica')
-        .text(clinicAddress, nameX, infoY, { width: leftW, lineBreak: false });
-      infoY += 11;
-    }
-    if (clinicContact) {
-      doc.fillColor('#9ca3af').fontSize(7.5).font('Helvetica')
-        .text(clinicContact, nameX, infoY, { width: leftW, lineBreak: false });
-    }
-    doc.fillColor('#1d4ed8').fontSize(20).font('Helvetica-Bold').text('FACTURE', L, 50, { width: W, align: 'right', lineBreak: false });
-    doc.fillColor('#374151').fontSize(11).font('Helvetica-Bold').text(invoice.invoiceNumber, L, 74, { width: W, align: 'right', lineBreak: false });
-    doc.fillColor('#9ca3af').fontSize(9).font('Helvetica').text(`Émise le ${fmtDate((invoice as any).createdAt)}`, L, 88, { width: W, align: 'right', lineBreak: false });
-
-    doc.moveTo(L, 108).lineTo(R, 108).strokeColor('#e5e7eb').lineWidth(1).stroke();
-
-    // ── Patient + Statut ──────────────────────────────────────────────────
-    doc.fillColor('#9ca3af').fontSize(7.5).font('Helvetica-Bold').text('PATIENT', L, 120, { lineBreak: false });
-    doc.fillColor('#111827').fontSize(14).font('Helvetica-Bold').text(patName, L, 132, { lineBreak: false });
-    let patY = 150;
-    if (pat.patientId) { doc.fillColor('#6b7280').fontSize(9).font('Helvetica').text(`N° patient : ${pat.patientId}`, L, patY, { lineBreak: false }); patY += 14; }
-    if (pat.user.phone) { doc.fillColor('#9ca3af').fontSize(9).text(pat.user.phone, L, patY, { lineBreak: false }); patY += 14; }
-    if (pat.user.email) { doc.fillColor('#9ca3af').fontSize(9).text(pat.user.email, L, patY, { lineBreak: false }); }
-
-    const sX = 360;
-    doc.fillColor('#9ca3af').fontSize(7.5).font('Helvetica-Bold').text('STATUT', sX, 120, { lineBreak: false });
-    doc.fillColor(STATUS_COLOR[invoice.status] ?? '#374151').fontSize(13).font('Helvetica-Bold').text(STATUS_LABEL[invoice.status] ?? invoice.status, sX, 132, { lineBreak: false });
-    if (cb) { doc.fillColor('#6b7280').fontSize(9).font('Helvetica').text(`Établie par : ${cb.firstName} ${cb.lastName}`, sX, 150, { lineBreak: false }); }
-    if (invoice.paidAt)      { doc.fillColor('#16a34a').fontSize(9).text(`Payée le : ${fmtDate(invoice.paidAt)}`, sX, 164, { lineBreak: false }); }
-    else if (invoice.sentAt) { doc.fillColor('#2563eb').fontSize(9).text(`Envoyée le : ${fmtDate(invoice.sentAt)}`, sX, 164, { lineBreak: false }); }
-
-    doc.moveTo(L, 195).lineTo(R, 195).strokeColor('#e5e7eb').lineWidth(1).stroke();
-
-    // ── Lignes ────────────────────────────────────────────────────────────
-    const C  = { desc: L + 4, qty: 292, unit: 332, total: 414, type: 484 };
-    const CW = { desc: 228, qty: 34, unit: 76, total: 64, type: 58 };
-
-    doc.rect(L, 202, W, 22).fillColor('#f3f4f6').fill();
-    doc.fillColor('#6b7280').fontSize(8).font('Helvetica-Bold');
-    doc.text('DESCRIPTION', C.desc, 210, { width: CW.desc,  lineBreak: false });
-    doc.text('QTÉ',         C.qty,  210, { width: CW.qty,   align: 'center', lineBreak: false });
-    doc.text('P.U.',        C.unit, 210, { width: CW.unit,  align: 'right',  lineBreak: false });
-    doc.text('TOTAL',       C.total, 210, { width: CW.total, align: 'right', lineBreak: false });
-    doc.text('TYPE',        C.type, 210, { width: CW.type,  lineBreak: false });
-
-    let y = 224;
-    for (let i = 0; i < invoice.lines.length; i++) {
-      const line = invoice.lines[i];
-      if (y > 700) { doc.addPage(); y = 50; }
-      if (i % 2 === 1) { doc.rect(L, y, W, 24).fillColor('#f9fafb').fill(); }
-
-      const desc = line.description.length > 46 ? line.description.slice(0, 43) + '…' : line.description;
-      doc.fillColor('#1f2937').fontSize(9.5).font('Helvetica').text(desc, C.desc, y + 7, { width: CW.desc, lineBreak: false });
-      doc.fillColor('#6b7280').fontSize(9).text(String(line.quantity), C.qty, y + 7, { width: CW.qty, align: 'center', lineBreak: false });
-      doc.fillColor('#374151').fontSize(9).text(fmtPrice(line.unitPrice), C.unit, y + 7, { width: CW.unit, align: 'right', lineBreak: false });
-      doc.fillColor('#111827').fontSize(9).font('Helvetica-Bold').text(fmtPrice(line.totalPrice), C.total, y + 7, { width: CW.total, align: 'right', lineBreak: false });
-      doc.fillColor(TYPE_COLOR[line.type] ?? '#6b7280').fontSize(8.5).font('Helvetica').text(TYPE_LABEL[line.type] ?? line.type, C.type, y + 7, { width: CW.type, lineBreak: false });
-
-      y += 24;
-      doc.moveTo(L, y).lineTo(R, y).strokeColor('#f3f4f6').lineWidth(0.5).stroke();
-    }
-
-    // ── Totaux ────────────────────────────────────────────────────────────
-    y += 12;
-    doc.moveTo(L, y).lineTo(R, y).strokeColor('#e5e7eb').lineWidth(1).stroke();
-    y += 10;
-
-    const tLabelX = 340, tValX = R - 115, tLabelW = 110, tValW = 115;
-
-    if (invoice.discount > 0) {
-      doc.fillColor('#6b7280').fontSize(10).font('Helvetica').text('Sous-total :', tLabelX, y, { width: tLabelW, lineBreak: false });
-      doc.fillColor('#1f2937').fontSize(10).text(fmtPrice(invoice.subtotal), tValX, y, { width: tValW, align: 'right', lineBreak: false });
-      y += 18;
-      const discountLabel = (invoice as any).insuranceCoverage
-        ? `Prise en charge :`
-        : 'Remise :';
-      doc.fillColor('#16a34a').fontSize(10).font('Helvetica').text(discountLabel, tLabelX, y, { width: tLabelW, lineBreak: false });
-      doc.fillColor('#16a34a').fontSize(10).text(`-${fmtPrice(invoice.discount)}`, tValX, y, { width: tValW, align: 'right', lineBreak: false });
-      y += 12;
-      doc.moveTo(tLabelX, y + 2).lineTo(R, y + 2).strokeColor('#d1d5db').lineWidth(0.5).stroke();
-      y += 8;
-    }
-
-    doc.fillColor('#111827').fontSize(12).font('Helvetica-Bold').text('TOTAL TTC :', tLabelX, y, { width: tLabelW, lineBreak: false });
-    doc.fillColor('#1d4ed8').fontSize(13).font('Helvetica-Bold').text(fmtPrice(invoice.totalAmount), tValX, y, { width: tValW, align: 'right', lineBreak: false });
-    y += 32;
-
-    // ── Paiement + Assurance + Notes ─────────────────────────────────────
-    if (invoice.paymentMethod || (invoice as any).insuranceProvider || invoice.notes) {
-      doc.moveTo(L, y).lineTo(R, y).strokeColor('#e5e7eb').lineWidth(0.5).stroke();
-      y += 12;
-      const insProvider = (invoice as any).insuranceProvider as string | undefined;
-      const insCoverage = (invoice as any).insuranceCoverage as number | undefined;
-      if (insProvider && insCoverage) {
-        const insAmt = Math.round((invoice.subtotal * insCoverage) / 100);
-        doc.rect(L, y - 2, W, 34).fillColor('#eff6ff').fill();
-        doc.fillColor('#1d4ed8').fontSize(9).font('Helvetica-Bold')
-          .text(`PRISE EN CHARGE ${insProvider.toUpperCase()} — ${insCoverage}%`, L + 4, y + 2, { lineBreak: false });
-        doc.fillColor('#1e40af').fontSize(9).font('Helvetica')
-          .text(`Part assureur : ${fmtPrice(insAmt)}`, L + 4, y + 15, { lineBreak: false });
-        doc.fillColor('#1e40af').fontSize(9)
-          .text(`Part patient : ${fmtPrice(invoice.totalAmount)}`, L + 200, y + 15, { lineBreak: false });
-        y += 44;
-      }
-      if (invoice.paymentMethod) {
-        doc.fillColor('#6b7280').fontSize(9).font('Helvetica').text('Mode de paiement : ', L, y, { continued: true });
-        doc.fillColor('#1f2937').font('Helvetica-Bold').text(PAY_LABEL[invoice.paymentMethod] ?? invoice.paymentMethod);
-        y += 18;
-      }
-      if (invoice.notes) {
-        doc.fillColor('#6b7280').fontSize(9).font('Helvetica').text('Notes : ', L, y, { continued: true });
-        doc.fillColor('#374151').font('Helvetica').text(invoice.notes);
-        y += 18;
-      }
-    }
-
-    // ── Pied de page (zone sûre : A4 841.89 - margin 50 = 791.89) ────────
-    doc.moveTo(L, 762).lineTo(R, 762).strokeColor('#e5e7eb').lineWidth(0.5).stroke();
-    doc.fillColor('#9ca3af').fontSize(8).font('Helvetica')
-      .text(`${clinicName}  ·  ${invoice.invoiceNumber}  ·  Document généré le ${fmtDate(new Date())}`, L, 770, { width: W, align: 'center', lineBreak: false });
-
-    doc.end();
+    res.send(pdfBuffer);
   } catch (err) { next(err); }
 };

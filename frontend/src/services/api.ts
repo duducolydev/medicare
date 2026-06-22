@@ -1,22 +1,20 @@
 import axios from 'axios';
 
 export const api = axios.create({
-  baseURL: '/api/v1',
+  baseURL:         '/api/v1',
+  withCredentials: true,
   headers: { 'Content-Type': 'application/json' },
-});
-
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('mc_token');
-  if (token) config.headers.Authorization = `Bearer ${token}`;
-  return config;
 });
 
 api.interceptors.response.use(
   (res) => res,
   (err) => {
     if (err.response?.status === 401) {
-      localStorage.removeItem('mc_token');
-      window.location.href = '/login';
+      // Ne pas rediriger si on est déjà sur login/forgot-password/reset-password
+      const pub = ['/login', '/forgot-password', '/reset-password'];
+      if (!pub.some(p => window.location.pathname.startsWith(p))) {
+        window.location.href = '/login';
+      }
     }
     return Promise.reject(err);
   }

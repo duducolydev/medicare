@@ -15,6 +15,10 @@ export interface IUser extends Document {
   lastLogin?: Date;
   mustChangePassword: boolean;
   roleRef?: mongoose.Types.ObjectId;
+  twoFactorSecret?:  string;
+  twoFactorEnabled:  boolean;
+  position?:         string;
+  driverLicense?:    { number: string; category: string; expiryDate: Date };
   fullName: string;
   comparePassword(candidate: string): Promise<boolean>;
 }
@@ -32,6 +36,14 @@ const userSchema = new Schema<IUser>(
     lastLogin: Date,
     mustChangePassword: { type: Boolean, default: false },
     roleRef: { type: Schema.Types.ObjectId, ref: 'Role' },
+    twoFactorSecret:  { type: String, select: false },
+    twoFactorEnabled: { type: Boolean, default: false },
+    position:         { type: String, trim: true },
+    driverLicense: {
+      number:      { type: String, trim: true },
+      category:    { type: String, trim: true },
+      expiryDate:  { type: Date },
+    },
   },
   { timestamps: true }
 );

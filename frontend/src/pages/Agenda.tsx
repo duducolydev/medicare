@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Button, Badge, Tabs, Avatar } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import Topbar from '../components/layout/Topbar';
@@ -648,6 +649,7 @@ function useAgenda(weekOffset: number, myOnly: boolean) {
 
 export default function Agenda() {
   const { user }   = useAuth();
+  const navigate   = useNavigate();
   const isDoctor   = user?.role === 'doctor';
 
   const [weekOffset,   setWeekOffset]   = useState(0);
@@ -914,7 +916,13 @@ export default function Agenda() {
       <PatientDPE
         appt={selectedAppt}
         onStatusChange={handleStatusChange}
-        onStartConsult={(appt) => setConsultAppt(appt)}
+        onStartConsult={(appt) => {
+          if (appt.type === 'teleconsultation') {
+            navigate(`/teleconsult?appt=${appt._id}`);
+          } else {
+            setConsultAppt(appt);
+          }
+        }}
       />
 
       {/* ── Modal Consultation ── */}

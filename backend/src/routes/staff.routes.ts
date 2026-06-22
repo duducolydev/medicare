@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import {
   getAllStaff, getStaffById, createStaff, updateStaff,
-  deleteStaff, reactivateStaff, uploadStaffAvatar, resendStaffEmail,
+  deleteStaff, reactivateStaff, uploadStaffAvatar, resendStaffEmail, getDrivers,
 } from '../controllers/staff.controller';
 import { authenticate, authorize } from '../middlewares/auth.middleware';
 import { uploadAvatar } from '../middlewares/upload.middleware';
@@ -16,5 +16,6 @@ router.delete('/:id',             authenticate, authorize('admin'),          del
 router.patch('/:id/reactivate',   authenticate, authorize('admin'),          reactivateStaff);
 router.post('/:id/avatar',        authenticate, authorize('admin'), uploadAvatar, uploadStaffAvatar);
 router.post('/:id/resend-email',  authenticate, authorize('admin'),          resendStaffEmail);
+router.get ('/drivers',           authenticate, authorize('admin','staff'),   getDrivers);
 
 export default router;

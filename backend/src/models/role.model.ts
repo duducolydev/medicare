@@ -15,10 +15,13 @@ export const PERMISSION_MODULES = [
   { id: 'facturation',     label: 'Facturation'          },
   { id: 'paiements',       label: 'Paiements'            },
   { id: 'assurances',      label: 'Assurances'           },
+  { id: 'approvisionnement', label: 'Approvisionnement'  },
   { id: 'personnel',       label: 'Personnel RH'         },
   { id: 'planning',        label: 'Planning & Gardes'    },
+  { id: 'conges',          label: 'Congés & Absences'    },
   { id: 'analytique',      label: 'Analytique'           },
   { id: 'rapports',        label: 'Rapports'             },
+  { id: 'messagerie',      label: 'Messagerie interne'   },
   { id: 'settings',        label: 'Paramètres'           },
   { id: 'users',           label: 'Utilisateurs'         },
 ] as const;
@@ -68,6 +71,8 @@ export const DEFAULT_ROLES = [
       { module: 'facturation',     actions: READ_ONLY },
       { module: 'analytique',      actions: READ_ONLY },
       { module: 'rapports',        actions: ['view','export'] },
+      { module: 'messagerie',      actions: NO_DELETE },
+      { module: 'conges',          actions: NO_DELETE },
     ] as IPermission[],
   },
   {
@@ -82,6 +87,8 @@ export const DEFAULT_ROLES = [
       { module: 'soins',         actions: ALL },
       { module: 'pharmacie',     actions: READ_ONLY },
       { module: 'laboratoire',   actions: READ_ONLY },
+      { module: 'messagerie',    actions: NO_DELETE },
+      { module: 'conges',        actions: NO_DELETE },
     ] as IPermission[],
   },
   {
@@ -94,6 +101,8 @@ export const DEFAULT_ROLES = [
       { module: 'facturation',  actions: NO_DELETE },
       { module: 'paiements',    actions: NO_DELETE },
       { module: 'assurances',   actions: NO_DELETE },
+      { module: 'messagerie',   actions: NO_DELETE },
+      { module: 'conges',       actions: NO_DELETE },
     ] as IPermission[],
   },
   {
@@ -106,6 +115,8 @@ export const DEFAULT_ROLES = [
       { module: 'paiements',   actions: ALL },
       { module: 'assurances',  actions: ALL },
       { module: 'rapports',    actions: ['view','export'] as Action[] },
+      { module: 'messagerie',  actions: NO_DELETE },
+      { module: 'conges',      actions: NO_DELETE },
     ] as IPermission[],
   },
   {
@@ -113,8 +124,10 @@ export const DEFAULT_ROLES = [
     description: 'Pharmacie et stock',
     permissions: [
       { module: 'dashboard', actions: READ_ONLY },
-      { module: 'patients',  actions: READ_ONLY },
-      { module: 'pharmacie', actions: ALL },
+      { module: 'patients',   actions: READ_ONLY },
+      { module: 'pharmacie',  actions: ALL },
+      { module: 'messagerie', actions: NO_DELETE },
+      { module: 'conges',     actions: NO_DELETE },
     ] as IPermission[],
   },
   {
@@ -124,6 +137,8 @@ export const DEFAULT_ROLES = [
       { module: 'dashboard',   actions: READ_ONLY },
       { module: 'patients',    actions: READ_ONLY },
       { module: 'laboratoire', actions: ALL },
+      { module: 'messagerie',  actions: NO_DELETE },
+      { module: 'conges',      actions: NO_DELETE },
     ] as IPermission[],
   },
 ];

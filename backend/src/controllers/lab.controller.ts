@@ -4,6 +4,7 @@ import { LabRequest } from '../models/lab-request.model';
 import { Doctor }     from '../models/doctor.model';
 import { Patient }    from '../models/patient.model';
 import { AppError }   from '../middlewares/error.middleware';
+import { pushNotif, pushToRoles } from '../services/notification.service';
 
 // ── Populate helpers ──────────────────────────────────────────────────────────
 
@@ -230,6 +231,28 @@ export const saveTestResults = async (req: Request, res: Response, next: NextFun
     await labReq.save();
 
     const populated = await LabRequest.findById(labReq._id).populate(REQUEST_POPULATE as any);
+
+    if (allDone) {
+      const testNames = (populated as any)?.tests?.map((t: any) => t.test?.name).filter(Boolean).join(', ') ?? 'analyses';
+      const patUser   = (populated as any)?.patient?.user;
+      if (patUser?._id) {
+        pushNotif(
+          patUser._id.toString(),
+          'lab_result',
+          'Résultats d\'analyses disponibles',
+          `Vos résultats sont prêts : ${testNames}`,
+          '/analyses',
+        ).catch(() => {});
+      }
+      pushToRoles(
+        ['admin', 'staff'],
+        'lab_result',
+        'Résultats d\'analyses saisis',
+        `${testNames} — ${patUser?.firstName ?? ''} ${patUser?.lastName ?? ''}`.trim(),
+        '/analyses',
+      ).catch(() => {});
+    }
+
     res.json({ request: populated });
   } catch (err) { next(err); }
 };

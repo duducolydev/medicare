@@ -7,8 +7,12 @@ import {
 } from '../services/emergency';
 import { adminGetAllDoctors } from '../services/staff';
 import { adminGetAllPatients } from '../services/patients';
+import { createAdmission } from '../services/hospitalisation';
+import { getAvailableRooms } from '../services/rooms';
+import type { RoomType } from '../services/rooms';
 import { Doctor } from '../types';
 import { usePermissions } from '../hooks/usePermissions';
+import { confirmDelete } from '../lib/confirm';
 
 // ── Constantes triage ────────────────────────────────────────────────────────
 
@@ -27,6 +31,14 @@ const ORIENTATIONS: { value: Orientation; label: string; icon: string }[] = [
   { value: 'transfert',       label: 'Transfert',       icon: '🚑' },
   { value: 'deces',           label: 'Décès',           icon: '✝️'  },
 ];
+
+const ROOM_TYPE_CFG: Record<RoomType, { label: string; color: string; bg: string }> = {
+  standard:    { label: 'Standard',    color: '#1E40AF', bg: '#EFF6FF' },
+  private:     { label: 'Privée',      color: '#7C3AED', bg: '#F5F3FF' },
+  icu:         { label: 'USI',         color: '#DC2626', bg: '#FEF2F2' },
+  maternity:   { label: 'Maternité',   color: '#DB2777', bg: '#FDF2F8' },
+  observation: { label: 'Observation', color: '#D97706', bg: '#FFFBEB' },
+};
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -480,20 +492,26 @@ const TakeChargeModal: React.FC<{
 
 const NEEDS_DESTINATION: Orientation[] = ['hospitalisation', 'transfert'];
 
+type AvailRoom = { _id: string; number: string; floor?: string; type: RoomType };
+
 const OrientModal: React.FC<{
   emergency: Emergency; departments: DepartmentItem[];
   onClose: () => void; onSaved: (e: Emergency) => void;
 }> = ({ emergency, departments, onClose, onSaved }) => {
-  const [orientation,  setOrientation]  = useState<Orientation | ''>('');
-  const [diagnosis,    setDiagnosis]    = useState('');
-  const [destDeptId,   setDestDeptId]   = useState('');
-  const [dischargedAt, setDischargedAt] = useState(toDatetimeLocal(new Date()));
-  const [ordonnance,   setOrdonnance]   = useState('');
-  const [notes,        setNotes]        = useState(emergency.notes ?? '');
-  const [saving,       setSaving]       = useState(false);
-  const [error,        setError]        = useState('');
+  const [orientation,   setOrientation]   = useState<Orientation | ''>('');
+  const [diagnosis,     setDiagnosis]     = useState('');
+  const [destDeptId,    setDestDeptId]    = useState('');
+  const [roomRef,       setRoomRef]       = useState('');
+  const [availRooms,    setAvailRooms]    = useState<AvailRoom[]>([]);
+  const [loadingRooms,  setLoadingRooms]  = useState(false);
+  const [dischargedAt,  setDischargedAt]  = useState(toDatetimeLocal(new Date()));
+  const [ordonnance,    setOrdonnance]    = useState('');
+  const [notes,         setNotes]         = useState(emergency.notes ?? '');
+  const [saving,        setSaving]        = useState(false);
+  const [error,         setError]         = useState('');
 
   const needsDest = orientation !== '' && NEEDS_DESTINATION.includes(orientation as Orientation);
+  const isHosp    = orientation === 'hospitalisation';
   const duration  = dischargedAt ? formatDuration(emergency.arrivalTime, dischargedAt) : '—';
   const inCareDuration = emergency.takenInChargeAt && dischargedAt
     ? formatDuration(emergency.takenInChargeAt, dischargedAt)
@@ -501,11 +519,22 @@ const OrientModal: React.FC<{
 
   const doctor = emergency.assignedDoctor as any;
 
+  // Charger les chambres disponibles quand service choisi pour une hosp
+  useEffect(() => {
+    setRoomRef('');
+    if (!isHosp || !destDeptId) { setAvailRooms([]); return; }
+    setLoadingRooms(true);
+    getAvailableRooms(destDeptId)
+      .then(r => setAvailRooms(r.rooms as AvailRoom[]))
+      .catch(() => {})
+      .finally(() => setLoadingRooms(false));
+  }, [isHosp, destDeptId]);
+
   const handleSave = async () => {
-    if (!orientation)        { setError('Veuillez choisir une orientation.'); return; }
-    if (!diagnosis.trim())   { setError('Le diagnostic retenu est requis.'); return; }
+    if (!orientation)             { setError('Veuillez choisir une orientation.'); return; }
+    if (!diagnosis.trim())        { setError('Le diagnostic retenu est requis.'); return; }
     if (needsDest && !destDeptId) { setError('Le service de destination est requis.'); return; }
-    if (!dischargedAt)       { setError("L'heure de sortie est requise."); return; }
+    if (!dischargedAt)            { setError("L'heure de sortie est requise."); return; }
     setSaving(true); setError('');
     try {
       const { emergency: updated } = await updateEmergency(emergency._id, {
@@ -517,6 +546,25 @@ const OrientModal: React.FC<{
         ordonnanceSortie:      ordonnance.trim() || undefined,
         notes:                 notes.trim() || undefined,
       });
+
+      // Création automatique de l'admission si patient lié et médecin assigné
+      if (isHosp && emergency.linkedPatient && doctor?._id) {
+        const selectedRoom = availRooms.find(r => r._id === roomRef);
+        const admPayload = {
+          patient:         emergency.linkedPatient._id,
+          doctor:          doctor._id,
+          department:      destDeptId,
+          room:            selectedRoom?.number,
+          roomRef:         roomRef || undefined,
+          motif:           emergency.motif,
+          admissionSource: 'urgences' as const,
+          vitals:          emergency.vitals as any,
+          notes:           notes.trim() || undefined,
+          admissionDate:   dischargedAt,
+        };
+        await createAdmission(admPayload as any);
+      }
+
       onSaved(updated);
     } catch (e: any) {
       setError(e.response?.data?.message ?? 'Erreur.');
@@ -524,7 +572,7 @@ const OrientModal: React.FC<{
   };
 
   return (
-    <Modal title="Orienter le patient" onClose={onClose} width={560}>
+    <Modal title="Orienter le patient" onClose={onClose} width={580}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
 
         {/* Résumé patient */}
@@ -583,6 +631,57 @@ const OrientModal: React.FC<{
             </Field>
           )}
         </div>
+
+        {/* Sélection de chambre (uniquement si orientation = hospitalisation + service choisi) */}
+        {isHosp && destDeptId && (
+          <Field label="Chambre d'hospitalisation">
+            {loadingRooms ? (
+              <div style={{ fontSize: 13, color: 'var(--neutral-400)', padding: '8px 0' }}>Chargement des chambres…</div>
+            ) : availRooms.length === 0 ? (
+              <div style={{ fontSize: 13, color: 'var(--neutral-500)', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--neutral-200)', background: 'var(--neutral-50)' }}>
+                Aucune chambre disponible dans ce service — à attribuer depuis le module Hospitalisation.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button onClick={() => setRoomRef('')} style={{
+                  padding: '8px 12px', borderRadius: 8, cursor: 'pointer', fontSize: 12, fontWeight: 600,
+                  border: `2px solid ${roomRef === '' ? '#6B7280' : 'var(--neutral-200)'}`,
+                  background: roomRef === '' ? '#F9FAFB' : 'white',
+                  color: roomRef === '' ? '#374151' : 'var(--neutral-400)',
+                }}>Sans chambre</button>
+                {availRooms.map(r => {
+                  const tc = ROOM_TYPE_CFG[r.type];
+                  const active = roomRef === r._id;
+                  return (
+                    <button key={r._id} onClick={() => setRoomRef(r._id)} style={{
+                      padding: '8px 14px', borderRadius: 8, cursor: 'pointer', textAlign: 'center', minWidth: 72,
+                      border: `2px solid ${active ? tc.color : 'var(--neutral-200)'}`,
+                      background: active ? tc.bg : 'white', transition: 'all .12s',
+                    }}>
+                      <div style={{ fontSize: 15, fontWeight: 800, color: active ? tc.color : 'var(--neutral-800)' }}>{r.number}</div>
+                      <div style={{ fontSize: 10, fontWeight: 600, color: active ? tc.color : 'var(--neutral-400)', marginTop: 1 }}>{tc.label}</div>
+                      {r.floor && <div style={{ fontSize: 10, color: 'var(--neutral-400)' }}>{r.floor}</div>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </Field>
+        )}
+
+        {/* Alerte si hosp sans dossier patient lié */}
+        {isHosp && !emergency.linkedPatient && (
+          <div style={{ padding: '10px 14px', borderRadius: 8, background: '#FFFBEB', border: '1px solid #FDE68A', fontSize: 13, color: '#92400E', lineHeight: 1.5 }}>
+            <strong>Aucun dossier patient lié.</strong> L'hospitalisation devra être créée manuellement depuis le module Hospitalisation après avoir lié ce patient à un dossier.
+          </div>
+        )}
+
+        {/* Info confirmation admission automatique */}
+        {isHosp && emergency.linkedPatient && doctor?._id && (
+          <div style={{ padding: '10px 14px', borderRadius: 8, background: '#EFF6FF', border: '1px solid #BFDBFE', fontSize: 13, color: '#1E40AF', lineHeight: 1.5 }}>
+            ✓ Une admission sera automatiquement créée pour <strong>{emergency.linkedPatient.user.firstName} {emergency.linkedPatient.user.lastName}</strong> dans le module Hospitalisation.
+          </div>
+        )}
 
         {/* Heure de sortie */}
         <Field label="Heure de sortie effective" required>
@@ -770,7 +869,7 @@ const Urgences: React.FC = () => {
   }, [load, filterDate]);
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm('Supprimer cette entrée ?')) return;
+    if (!await confirmDelete('Supprimer cette entrée ?')) return;
     await deleteEmergency(id);
     setItems(prev => prev.filter(e => e._id !== id));
     showToast('Entrée supprimée.');

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
+import CommandPalette from './CommandPalette';
 
 const AdminLayout: React.FC = () => {
   const navigate = useNavigate();
@@ -14,6 +15,7 @@ const AdminLayout: React.FC = () => {
       <main style={{ flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
         <Outlet />
       </main>
+      <CommandPalette />
     </div>
   );
 };

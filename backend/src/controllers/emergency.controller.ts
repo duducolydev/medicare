@@ -5,6 +5,7 @@ import { User }      from '../models/user.model';
 import { Settings }  from '../models/settings.model';
 import { AppError }  from '../middlewares/error.middleware';
 import { sendWelcomeEmail, generateTempPassword } from '../services/email.service';
+import { pushToRoles } from '../services/notification.service';
 
 const POPULATE = [
   { path: 'linkedPatient', populate: { path: 'user', select: 'firstName lastName avatar' } },
@@ -40,6 +41,16 @@ export const createEmergency = async (req: Request, res: Response, next: NextFun
     });
 
     const populated = await Emergency.findById(emergency._id).populate(POPULATE as any);
+
+    const triageLabel: Record<number, string> = { 1: 'critique', 2: 'urgent', 3: 'semi-urgent', 4: 'non urgent', 5: 'mineur' };
+    pushToRoles(
+      ['admin', 'staff', 'doctor'],
+      'emergency_new',
+      `Urgence niveau ${triageLevel} — ${patientName.trim()}`,
+      `Motif : ${motif.trim()} · Triage : ${triageLabel[Number(triageLevel)] ?? triageLevel}`,
+      '/urgences',
+    ).catch(() => {});
+
     res.status(201).json({ emergency: populated });
   } catch (err) { next(err); }
 };

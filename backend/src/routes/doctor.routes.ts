@@ -2,7 +2,7 @@ import { Router } from 'express';
 import {
   getAllDoctors, getDoctorById, createDoctor, updateDoctor,
   deleteDoctor, reactivateDoctor, resendDoctorEmail, getDoctorAvailability,
-  getMyDoctorProfile,
+  getMyDoctorProfile, uploadMyDoctorPhoto, uploadDoctorPhoto,
 } from '../controllers/doctor.controller';
 import { authenticate, authorize } from '../middlewares/auth.middleware';
 import { uploadAvatar } from '../middlewares/upload.middleware';
@@ -18,5 +18,7 @@ router.patch('/:id',      authenticate, authorize('admin', 'doctor'), updateDoct
 router.delete('/:id',     authenticate, authorize('admin'),           deleteDoctor);
 router.patch('/:id/reactivate', authenticate, authorize('admin'),     reactivateDoctor);
 router.post('/:id/resend-email', authenticate, authorize('admin'),    resendDoctorEmail);
+router.post('/me/photo',         authenticate,                          uploadAvatar, uploadMyDoctorPhoto);
+router.post('/:id/photo',        authenticate, authorize('admin'),      uploadAvatar, uploadDoctorPhoto);
 
 export default router;

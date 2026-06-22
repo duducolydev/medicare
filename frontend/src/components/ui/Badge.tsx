@@ -41,7 +41,7 @@ export const RdvStatus: React.FC<{ status: string }> = ({ status }) => {
 };
 
 const Badge: React.FC<BadgeProps> = ({ children, tone = 'neutral', dot, size = 'sm', icon, style }) => {
-  const t = tones[tone];
+  const t = tones[tone] ?? tones['neutral'];
   return (
     <span style={{
       display: 'inline-flex', alignItems: 'center', gap: 5,

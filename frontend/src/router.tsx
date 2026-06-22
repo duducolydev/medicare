@@ -21,7 +21,26 @@ const Profile       = lazy(() => import('./pages/Profile'));
 const Urgences      = lazy(() => import('./pages/Urgences'));
 const Laboratoire   = lazy(() => import('./pages/Laboratoire'));
 const Pharmacie     = lazy(() => import('./pages/Pharmacie'));
+const Approvisionnement = lazy(() => import('./pages/Approvisionnement'));
 const Facturation   = lazy(() => import('./pages/Facturation'));
+const Analytique    = lazy(() => import('./pages/Analytique'));
+const Blog            = lazy(() => import('./pages/Blog'));
+const BlogDetail      = lazy(() => import('./pages/BlogDetail'));
+const ForgotPassword  = lazy(() => import('./pages/ForgotPassword'));
+const ResetPassword   = lazy(() => import('./pages/ResetPassword'));
+const Planning           = lazy(() => import('./pages/Planning'));
+const Hospitalisation    = lazy(() => import('./pages/Hospitalisation'));
+const SoinsInfirmiers    = lazy(() => import('./pages/SoinsInfirmiers'));
+const CongesAbsences     = lazy(() => import('./pages/CongesAbsences'));
+const Imagerie           = lazy(() => import('./pages/Imagerie'));
+const Qualite            = lazy(() => import('./pages/Qualite'));
+const Morgue             = lazy(() => import('./pages/Morgue'));
+const Equipements        = lazy(() => import('./pages/Equipements'));
+const Bloc               = lazy(() => import('./pages/Bloc'));
+const Maternite          = lazy(() => import('./pages/Maternite'));
+const Comptabilite       = lazy(() => import('./pages/Comptabilite'));
+const Transport          = lazy(() => import('./pages/Transport'));
+const Messagerie         = lazy(() => import('./pages/Messagerie'));
 
 // ── Skeleton de chargement ────────────────────────────────────────────────────
 const Loader = () => (
@@ -30,21 +49,6 @@ const Loader = () => (
   </div>
 );
 const wrap = (el: React.ReactNode) => <Suspense fallback={<Loader />}>{el}</Suspense>;
-
-/**
- * Placeholder générique pour les modules à venir.
- * Affiche le ModuleGuard + message "en développement".
- * Remplacer par la vraie page une fois développée.
- */
-const ComingSoon: React.FC<{ label: string }> = ({ label }) => (
-  <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--neutral-50)' }}>
-    <div style={{ textAlign: 'center', padding: 40 }}>
-      <div style={{ fontSize: 40, marginBottom: 16 }}>🚧</div>
-      <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--neutral-900)', marginBottom: 8 }}>{label}</div>
-      <div style={{ fontSize: 14, color: 'var(--neutral-500)' }}>Ce module est en cours de développement.</div>
-    </div>
-  </div>
-);
 
 // ── Routes ────────────────────────────────────────────────────────────────────
 export const router = createBrowserRouter([
@@ -56,8 +60,12 @@ export const router = createBrowserRouter([
       {
         element: <PublicLayout />,
         children: [
-          { index: true,       element: wrap(<Home />) },
-          { path: 'login',     element: wrap(<Login />) },
+          { index: true,                       element: wrap(<Home />) },
+          { path: 'login',                     element: wrap(<Login />) },
+          { path: 'forgot-password',           element: wrap(<ForgotPassword />) },
+          { path: 'reset-password/:token',     element: wrap(<ResetPassword />) },
+          { path: 'blog',                      element: wrap(<Blog />) },
+          { path: 'blog/:slug',                element: wrap(<BlogDetail />) },
         ],
       },
 
@@ -76,35 +84,38 @@ export const router = createBrowserRouter([
           { path: 'dashboard', element: wrap(<Dashboard />) },
 
           // Modules cliniques
-          { path: 'agenda',          element: wrap(<ModuleGuard module="agenda">         <Agenda /></ModuleGuard>) },
-          { path: 'patients',        element: wrap(<ModuleGuard module="dpe">            <Patients /></ModuleGuard>) },
-          { path: 'consultations',   element: wrap(<ModuleGuard module="consultations">  <Consultations /></ModuleGuard>) },
+          { path: 'agenda',          element: wrap(<ModuleGuard module="agenda">          <Agenda /></ModuleGuard>) },
+          { path: 'patients',        element: wrap(<ModuleGuard module="dpe">             <Patients /></ModuleGuard>) },
+          { path: 'consultations',   element: wrap(<ModuleGuard module="consultations">   <Consultations /></ModuleGuard>) },
           { path: 'teleconsult',     element: wrap(<ModuleGuard module="teleconsultation"><Teleconsult /></ModuleGuard>) },
-          { path: 'hospitalisation', element: wrap(<ModuleGuard module="hospitalisation"><ComingSoon label="Hospitalisation" /></ModuleGuard>) },
-          { path: 'urgences',        element: wrap(<ModuleGuard module="urgences">       <Urgences /></ModuleGuard>) },
+          { path: 'urgences',        element: wrap(<ModuleGuard module="urgences">        <Urgences /></ModuleGuard>) },
 
           // Modules para-médicaux
-          { path: 'pharmacy',        element: wrap(<ModuleGuard module="pharmacie">      <Pharmacie /></ModuleGuard>) },
-          { path: 'laboratoire',     element: wrap(<ModuleGuard module="laboratoire">    <Laboratoire /></ModuleGuard>) },
-          { path: 'imagerie',        element: wrap(<ModuleGuard module="imagerie">       <ComingSoon label="Imagerie médicale" /></ModuleGuard>) },
-          { path: 'soins',           element: wrap(<ModuleGuard module="soinsInfirmiers"><ComingSoon label="Soins infirmiers" /></ModuleGuard>) },
+          { path: 'pharmacy',        element: wrap(<ModuleGuard module="pharmacie">       <Pharmacie /></ModuleGuard>) },
+          { path: 'laboratoire',     element: wrap(<ModuleGuard module="laboratoire">     <Laboratoire /></ModuleGuard>) },
+          { path: 'imagerie',        element: wrap(<ModuleGuard module="imagerie">        <Imagerie /></ModuleGuard>) },
+          { path: 'qualite',         element: wrap(<ModuleGuard module="qualite">          <Qualite /></ModuleGuard>) },
+          { path: 'morgue',          element: wrap(<ModuleGuard module="morgue">           <Morgue /></ModuleGuard>) },
+          { path: 'equipements',     element: wrap(<ModuleGuard module="equipements">     <Equipements /></ModuleGuard>) },
+          { path: 'bloc',            element: wrap(<ModuleGuard module="bloc">            <Bloc /></ModuleGuard>) },
+          { path: 'maternite',       element: wrap(<ModuleGuard module="maternite">       <Maternite /></ModuleGuard>) },
+          { path: 'comptabilite',    element: wrap(<ModuleGuard module="comptabilite">    <Comptabilite /></ModuleGuard>) },
+          { path: 'transport',       element: wrap(<ModuleGuard module="transport">       <Transport /></ModuleGuard>) },
+          { path: 'messagerie',      element: wrap(<ModuleGuard module="messagerie">      <Messagerie /></ModuleGuard>) },
 
           // Modules administratifs
-          { path: 'billing',         element: wrap(<ModuleGuard module="facturation">    <Facturation /></ModuleGuard>) },
-          { path: 'paiements',       element: wrap(<ModuleGuard module="paiements">      <ComingSoon label="Paiements" /></ModuleGuard>) },
-          { path: 'assurances',      element: wrap(<ModuleGuard module="assurances">     <ComingSoon label="Assurances & Mutuelles" /></ModuleGuard>) },
-          { path: 'comptabilite',    element: wrap(<ModuleGuard module="comptabilite">   <ComingSoon label="Comptabilité" /></ModuleGuard>) },
-          { path: 'approvisionnement',element:wrap(<ModuleGuard module="approvisionnement"><ComingSoon label="Approvisionnement" /></ModuleGuard>) },
+          { path: 'billing',         element: wrap(<ModuleGuard module="facturation">     <Facturation /></ModuleGuard>) },
+          { path: 'approvisionnement', element: wrap(<ModuleGuard module="approvisionnement"><Approvisionnement /></ModuleGuard>) },
 
           // Modules RH
-          { path: 'staff',           element: wrap(<ModuleGuard module="personnel">      <Staff /></ModuleGuard>) },
-          { path: 'planning',        element: wrap(<ModuleGuard module="planning">       <ComingSoon label="Planning & Gardes" /></ModuleGuard>) },
-          { path: 'conges',          element: wrap(<ModuleGuard module="conges">         <ComingSoon label="Congés & Absences" /></ModuleGuard>) },
+          { path: 'staff',              element: wrap(<ModuleGuard module="personnel">       <Staff /></ModuleGuard>) },
+          { path: 'planning',           element: wrap(<ModuleGuard module="planning">        <Planning /></ModuleGuard>) },
+          { path: 'hospitalisation',    element: wrap(<ModuleGuard module="hospitalisation"> <Hospitalisation /></ModuleGuard>) },
+          { path: 'soins',              element: wrap(<ModuleGuard module="soinsInfirmiers"> <SoinsInfirmiers /></ModuleGuard>) },
+          { path: 'conges',             element: wrap(<ModuleGuard module="conges">          <CongesAbsences /></ModuleGuard>) },
 
           // Analytique
-          { path: 'analytics',       element: wrap(<ModuleGuard module="analytique">     <ComingSoon label="Analytique" /></ModuleGuard>) },
-          { path: 'rapports',        element: wrap(<ModuleGuard module="rapports">       <ComingSoon label="Rapports & Stats" /></ModuleGuard>) },
-          { path: 'qualite',         element: wrap(<ModuleGuard module="qualite">        <ComingSoon label="Qualité & Incidents" /></ModuleGuard>) },
+          { path: 'analytics',       element: wrap(<ModuleGuard module="analytique">      <Analytique /></ModuleGuard>) },
 
           // Profil utilisateur — toujours visible
           { path: 'profile', element: wrap(<Profile />) },

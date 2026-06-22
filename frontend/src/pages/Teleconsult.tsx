@@ -1,19 +1,30 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Badge, Avatar, Button, Card } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
 import {
-  fetchWeekAppointments, updateAppointmentStatus, sendTeleconsultEmail,
+  fetchWeekAppointments, sendTeleconsultEmail, fetchJitsiToken, fetchPatientJitsiUrl,
   type AgendaAppointment,
 } from '../services/agenda';
 import ConsultationModal from './ConsultationModal';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-const JITSI_DOMAIN = (import.meta.env.VITE_JITSI_DOMAIN as string | undefined) ?? 'meet.jit.si';
+const JITSI_DOMAIN  = (import.meta.env.VITE_JITSI_DOMAIN  as string | undefined) ?? '8x8.vc';
+const JAAS_APP_ID   = (import.meta.env.VITE_JAAS_APP_ID   as string | undefined) ?? '';
 
-const jitsiRoom = (id: string) => `MediCare360-${id.slice(-8).toUpperCase()}`;
-const jitsiUrl  = (id: string) => `https://${JITSI_DOMAIN}/${jitsiRoom(id)}`;
+// JaaS : room = "{appId}/{suffix}"  |  meet.jit.si : room = "{suffix}"
+const jitsiRoomSuffix = (id: string) => `MediCare360-${id.slice(-8).toUpperCase()}`;
+const jitsiRoom = (id: string) =>
+  JAAS_APP_ID ? `${JAAS_APP_ID}/${jitsiRoomSuffix(id)}` : jitsiRoomSuffix(id);
+
+// JaaS : external_api.js est sous https://8x8.vc/{appId}/external_api.js
+const jaasApiUrl = JAAS_APP_ID
+  ? `https://${JITSI_DOMAIN}/${JAAS_APP_ID}/external_api.js`
+  : `https://${JITSI_DOMAIN}/external_api.js`;
+
+const jitsiUrl = (id: string) => `https://${JITSI_DOMAIN}/${jitsiRoom(id)}`;
 
 function calcAge(dob?: string): number {
   if (!dob) return 0;
@@ -66,9 +77,10 @@ function TeleconsultCard({
   const [sendOk,   setSendOk]   = useState(false);
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(jitsiUrl(appt._id));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    fetchPatientJitsiUrl(appt._id)
+      .then(({ url }) => navigator.clipboard.writeText(url))
+      .catch(() => navigator.clipboard.writeText(jitsiUrl(appt._id)))
+      .finally(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); });
   };
 
   const handleSend = async () => {
@@ -197,26 +209,100 @@ function TeleconsultCard({
 // ── Vue en appel ──────────────────────────────────────────────────────────────
 
 function CallView({
-  appt, onEnd, onSaved, user,
+  appt, onEnd, onSaved,
 }: {
   appt:    AgendaAppointment;
   onEnd:   () => void;
   onSaved: (updated: AgendaAppointment) => void;
-  user:    { firstName: string; lastName: string } | null;
 }) {
-  const pat     = appt.patient;
-  const age     = calcAge(pat.dateOfBirth);
-  const patName = `${pat.user.firstName} ${pat.user.lastName}`;
+  const pat          = appt.patient;
+  const age          = calcAge(pat.dateOfBirth);
+  const patName      = `${pat.user.firstName} ${pat.user.lastName}`;
   const [elapsed, setElapsed] = useState(0);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const apiRef       = useRef<any>(null);
+  // Valeurs résolues par le serveur (évite toute dépendance sur les env vars Vite)
+  const callDomainRef = useRef(JITSI_DOMAIN);
+  const callRoomRef   = useRef(jitsiRoom(appt._id));
 
+  // Chronomètre
   useEffect(() => {
     const t = setInterval(() => setElapsed(s => s + 1), 1000);
     return () => clearInterval(t);
   }, []);
 
-  const drDisplay = user ? `Dr. ${user.firstName} ${user.lastName}` : 'Médecin';
-  const room      = jitsiRoom(appt._id);
-  const src       = `https://${JITSI_DOMAIN}/${room}#config.prejoinPageEnabled=false&config.startWithAudioMuted=false&userInfo.displayName=${encodeURIComponent(drDisplay)}`;
+  // Jitsi External API avec JWT JaaS — embarqué pour rester visible pendant la saisie
+  useEffect(() => {
+    let unmounted = false;
+
+    const initApi = (domain: string, roomName: string, jwtToken?: string) => {
+      if (unmounted || !containerRef.current || !(window as any).JitsiMeetExternalAPI) return;
+      const options: Record<string, any> = {
+        roomName,
+        parentNode: containerRef.current,
+        configOverwrite: {
+          prejoinPageEnabled:  false,
+          startWithAudioMuted: false,
+          startWithVideoMuted: false,
+          disableDeepLinking:  true,
+          enableWelcomePage:   false,
+          lobbyModeEnabled:    false,
+        },
+        interfaceConfigOverwrite: {
+          SHOW_JITSI_WATERMARK:      false,
+          SHOW_WATERMARK_FOR_GUESTS: false,
+          TOOLBAR_BUTTONS: ['microphone','camera','desktop','fullscreen','fodeviceselection','chat','tileview','hangup'],
+        },
+      };
+      if (jwtToken) options.jwt = jwtToken;
+      apiRef.current = new (window as any).JitsiMeetExternalAPI(domain, options);
+      apiRef.current.addEventListener('readyToClose', onEnd);
+    };
+
+    const loadScript = (src: string, onLoad: () => void) => {
+      const SCRIPT_ID = 'jitsi-external-api';
+      const existing  = document.getElementById(SCRIPT_ID) as HTMLScriptElement | null;
+      if (existing && existing.src === src && (window as any).JitsiMeetExternalAPI) {
+        onLoad(); return;
+      }
+      if (existing) { existing.remove(); delete (window as any).JitsiMeetExternalAPI; }
+      const script    = document.createElement('script');
+      script.id       = SCRIPT_ID;
+      script.src      = src;
+      script.async    = true;
+      script.onload   = onLoad;
+      script.onerror  = () => console.error('[Jitsi] Échec chargement SDK :', src);
+      document.head.appendChild(script);
+    };
+
+    // Utilise room + domain renvoyés par le serveur — indépendant de VITE_JAAS_APP_ID
+    fetchJitsiToken(appt._id)
+      .then(({ token, room, domain }) => {
+        callDomainRef.current = domain;
+        callRoomRef.current   = room;
+        const appId     = room.split('/')[0] ?? '';
+        const scriptSrc = appId
+          ? `https://${domain}/${appId}/external_api.js`
+          : `https://${domain}/external_api.js`;
+        loadScript(scriptSrc, () => initApi(domain, room, token));
+      })
+      .catch(err => {
+        console.warn('[Jitsi] JWT introuvable :', err);
+        if (!JAAS_APP_ID) {
+          loadScript(
+            `https://${JITSI_DOMAIN}/external_api.js`,
+            () => initApi(JITSI_DOMAIN, jitsiRoomSuffix(appt._id)),
+          );
+        }
+      });
+
+    return () => {
+      unmounted = true;
+      apiRef.current?.dispose();
+      apiRef.current = null;
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div style={{ display: 'flex', height: '100%', flexDirection: 'column', overflow: 'hidden' }}>
@@ -229,24 +315,27 @@ function CallView({
         <div style={{ width: 1, height: 24, background: 'rgba(255,255,255,0.15)' }}/>
         <div style={{ color: 'white', fontWeight: 700, fontSize: 14 }}>{patName}</div>
         <Badge tone="teal" size="sm" dot>En consultation</Badge>
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(255,255,255,0.08)', padding: '5px 14px', borderRadius: 99 }}>
-          <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#ef4444', display: 'inline-block' }}/>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 13, color: 'white', fontWeight: 700 }}>{fmtTimer(elapsed)}</span>
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button
+            onClick={() => window.open(`https://${callDomainRef.current}/${callRoomRef.current}`, '_blank')}
+            title="Ouvrir la vidéo en plein écran dans un nouvel onglet"
+            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 8, background: 'rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.7)', border: '1px solid rgba(255,255,255,0.12)', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}
+          >
+            <Icon name="maximize" size={13} color="rgba(255,255,255,0.7)"/>
+            Plein écran
+          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(255,255,255,0.08)', padding: '5px 14px', borderRadius: 99 }}>
+            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#ef4444', display: 'inline-block' }}/>
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 13, color: 'white', fontWeight: 700 }}>{fmtTimer(elapsed)}</span>
+          </div>
         </div>
       </div>
 
-      {/* Corps — iframe + panneau formulaire */}
+      {/* Corps — vidéo Jitsi + formulaire */}
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
 
-        {/* Jitsi iframe */}
-        <div style={{ flex: 1, background: '#0d0d0d', position: 'relative' }}>
-          <iframe
-            src={src}
-            allow="camera; microphone; fullscreen; display-capture; autoplay"
-            style={{ width: '100%', height: '100%', border: 'none' }}
-            title="Téléconsultation"
-          />
-        </div>
+        {/* Container Jitsi External API */}
+        <div ref={containerRef} style={{ flex: 1, background: '#0d0d0d', minWidth: 0 }} />
 
         {/* Panneau droit — résumé patient + formulaire inline */}
         <div style={{ width: 400, borderLeft: '1px solid var(--neutral-100)', display: 'flex', flexDirection: 'column', overflow: 'hidden', flexShrink: 0, background: 'white' }}>
@@ -302,6 +391,9 @@ type StatusFilter = 'all' | 'upcoming' | 'done';
 
 export default function Teleconsult() {
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const autoApptId     = searchParams.get('appt');
+  const autoStartedRef = useRef(false);
 
   const [mode,         setMode]         = useState<PageMode>('list');
   const [appointments, setAppointments] = useState<AgendaAppointment[]>([]);
@@ -335,6 +427,18 @@ export default function Teleconsult() {
   }, [targetDate, filter, user?.role]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Auto-démarrage si arrivé depuis l'Agenda (?appt=xxx)
+  useEffect(() => {
+    if (!loading && autoApptId && !autoStartedRef.current && appointments.length > 0) {
+      const target = appointments.find(a => a._id === autoApptId);
+      if (target && ['pending', 'confirmed'].includes(target.status)) {
+        autoStartedRef.current = true;
+        setActiveAppt(target);
+        setMode('call');
+      }
+    }
+  }, [loading, appointments, autoApptId]);
 
   const filtered = useMemo(() => appointments.filter(a => {
     if (filter === 'upcoming') return ['pending', 'confirmed'].includes(a.status);
@@ -378,7 +482,6 @@ export default function Teleconsult() {
       <div style={{ height: '100%', overflow: 'hidden' }}>
         <CallView
           appt={activeAppt}
-          user={user ? { firstName: user.firstName, lastName: user.lastName } : null}
           onEnd={handleEndCall}
           onSaved={handleSaved}
         />

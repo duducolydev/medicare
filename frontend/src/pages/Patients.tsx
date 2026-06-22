@@ -21,8 +21,11 @@ import {
 import { getPatientLabHistory, type LabRequest as LabRequestRecord } from '../services/laboratory';
 import { getPatientDispensings, type Dispensing as DispensingRecord } from '../services/pharmacy';
 import { getPatientInvoices, downloadInvoicePdf, type Invoice as InvoiceRecord } from '../services/billing';
+import { getPatientImagingHistory, type ImagingRequest as ImagingRequestRecord } from '../services/imaging';
 import type { Patient, MedicalRecord, Appointment, Doctor, PatientDocument, DocType } from '../types';
 import { api } from '../services/api';
+import { exportCSV, csvFilename } from '../utils/csv';
+import { confirmDelete, confirmAction } from '../lib/confirm';
 
 // ── Constantes ────────────────────────────────────────────────────────────────
 
@@ -632,7 +635,7 @@ function DocActions({ doc, authUser, onDelete }: {
       {(authUser?.role === 'admin' || doc.uploadedBy?._id === authUser?._id) && (
         <button
           onClick={async () => {
-            if (!window.confirm('Supprimer ce document ?')) return;
+            if (!await confirmDelete('Supprimer ce document ?')) return;
             await deletePatientDocument(doc._id);
             onDelete();
           }}
@@ -902,10 +905,11 @@ function PatientDossier({ patientId, onBack }: { patientId: string; onBack: () =
   const [records,        setRecords]        = useState<MedicalRecord[]>([]);
   const [appointments,   setAppointments]   = useState<Appointment[]>([]);
   const [patEmergencies, setPatEmergencies] = useState<EmergencyRecord[]>([]);
-  const [patLabRequests,   setPatLabRequests]   = useState<LabRequestRecord[]>([]);
-  const [patDispensings,   setPatDispensings]   = useState<DispensingRecord[]>([]);
-  const [patInvoices,      setPatInvoices]      = useState<InvoiceRecord[]>([]);
-  const [tab,              setTab]              = useState<'identity' | 'medical' | 'records' | 'appointments' | 'documents' | 'urgences' | 'analyses' | 'traitements' | 'factures'>('identity');
+  const [patLabRequests,    setPatLabRequests]    = useState<LabRequestRecord[]>([]);
+  const [patDispensings,    setPatDispensings]    = useState<DispensingRecord[]>([]);
+  const [patInvoices,       setPatInvoices]       = useState<InvoiceRecord[]>([]);
+  const [patImagingRequests,setPatImagingRequests]= useState<ImagingRequestRecord[]>([]);
+  const [tab,               setTab]               = useState<'identity' | 'medical' | 'records' | 'appointments' | 'documents' | 'urgences' | 'analyses' | 'traitements' | 'factures' | 'imagerie'>('identity');
   const [loading,       setLoading]       = useState(true);
   const [editMode,      setEditMode]      = useState(false);
   const [showRecordModal, setShowRecordModal] = useState(false);
@@ -920,7 +924,7 @@ function PatientDossier({ patientId, onBack }: { patientId: string; onBack: () =
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [pRes, rRes, aRes, dRes, emgRes, labRes, dispRes, invRes] = await Promise.all([
+      const [pRes, rRes, aRes, dRes, emgRes, labRes, dispRes, invRes, imgRes] = await Promise.all([
         adminGetPatient(patientId),
         getPatientRecords(patientId),
         getPatientAppointments(patientId),
@@ -929,6 +933,7 @@ function PatientDossier({ patientId, onBack }: { patientId: string; onBack: () =
         getPatientLabHistory(patientId).catch(() => ({ requests: [] })),
         getPatientDispensings(patientId).catch(() => ({ dispensings: [] })),
         getPatientInvoices(patientId).catch(() => ({ invoices: [] })),
+        getPatientImagingHistory(patientId).catch(() => []),
       ]);
       setPatient(pRes.patient);
       setRecords(rRes.records);
@@ -938,6 +943,7 @@ function PatientDossier({ patientId, onBack }: { patientId: string; onBack: () =
       setPatLabRequests(labRes.requests);
       setPatDispensings(dispRes.dispensings);
       setPatInvoices(invRes.invoices);
+      setPatImagingRequests(Array.isArray(imgRes) ? imgRes : []);
     } finally {
       setLoading(false);
     }
@@ -959,7 +965,7 @@ function PatientDossier({ patientId, onBack }: { patientId: string; onBack: () =
 
   const handleDelete = async () => {
     if (!patient) return;
-    if (!window.confirm(`Désactiver ${patient.user.firstName} ${patient.user.lastName} ?`)) return;
+    if (!await confirmAction({ title: `Désactiver ${patient.user.firstName} ${patient.user.lastName} ?`, text: 'Le compte patient sera désactivé.', confirmLabel: 'Désactiver', danger: true })) return;
     await adminDeletePatient(patient._id);
     onBack();
   };
@@ -995,9 +1001,10 @@ function PatientDossier({ patientId, onBack }: { patientId: string; onBack: () =
     { id: 'appointments', label: `Rendez-vous (${appointments.length})`,              icon: 'calendar' },
     { id: 'documents',    label: `Documents (${documents.length})`,                   icon: 'document' },
     ...(patEmergencies.length > 0 ? [{ id: 'urgences', label: `Urgences (${patEmergencies.length})`, icon: 'activity' }] : []),
-    ...(patLabRequests.length > 0 ? [{ id: 'analyses', label: `Analyses (${patLabRequests.length})`, icon: 'flask' }] : []),
-    ...(patDispensings.length > 0 ? [{ id: 'traitements', label: `Traitements (${patDispensings.length})`, icon: 'package' }] : []),
-    ...(patInvoices.length > 0    ? [{ id: 'factures',    label: `Factures (${patInvoices.length})`,       icon: 'file-text' }] : []),
+    ...(patLabRequests.length > 0     ? [{ id: 'analyses',  label: `Analyses (${patLabRequests.length})`,       icon: 'flask'    }] : []),
+    ...(patImagingRequests.length > 0 ? [{ id: 'imagerie',  label: `Imagerie (${patImagingRequests.length})`,     icon: 'camera'   }] : []),
+    ...(patDispensings.length > 0     ? [{ id: 'traitements',label: `Traitements (${patDispensings.length})`,    icon: 'package'  }] : []),
+    ...(patInvoices.length > 0        ? [{ id: 'factures',   label: `Factures (${patInvoices.length})`,          icon: 'file-text'}] : []),
   ];
 
   return (
@@ -1453,7 +1460,7 @@ function PatientDossier({ patientId, onBack }: { patientId: string; onBack: () =
                               <div style={{ marginTop: 14, display: 'flex', gap: 8 }}>
                                 <Button variant="secondary" size="xs" icon="edit" onClick={() => { setEditRecord(r); setShowRecordModal(true); }}>Modifier</Button>
                                 <Button variant="danger" size="xs" icon="trash" onClick={async () => {
-                                  if (!window.confirm('Supprimer cette consultation ?')) return;
+                                  if (!await confirmDelete('Supprimer cette consultation ?')) return;
                                   await deletePatientRecord(patientId, r._id);
                                   setRecords(rs => rs.filter(x => x._id !== r._id));
                                 }}>Supprimer</Button>
@@ -1871,6 +1878,104 @@ function PatientDossier({ patientId, onBack }: { patientId: string; onBack: () =
           );
         })()}
 
+        {/* ── Imagerie ── */}
+        {tab === 'imagerie' && (() => {
+          const IMG_STATUS: Record<string, { label: string; tone: string }> = {
+            'requested':   { label: 'Reçue',      tone: 'info'    },
+            'scheduled':   { label: 'Planifiée',  tone: 'warning' },
+            'in-progress': { label: 'En cours',   tone: 'primary' },
+            'completed':   { label: 'Terminée',   tone: 'success' },
+            'cancelled':   { label: 'Annulée',    tone: 'danger'  },
+          };
+          const IMG_URGENCY: Record<string, string> = { routine: 'Routine', urgent: 'Urgent', stat: 'STAT' };
+          const IMG_URGENCY_TONE: Record<string, string> = { routine: 'neutral', urgent: 'warning', stat: 'danger' };
+          function imgFmtDate(iso?: string) {
+            if (!iso) return '—';
+            return new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+          }
+          return (
+            <div style={{ maxWidth: 900 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Examens d'imagerie</h3>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <span style={{ fontSize: 12, color: 'var(--neutral-500)', background: 'var(--neutral-100)', padding: '4px 10px', borderRadius: 20 }}>
+                    {patImagingRequests.length} demande{patImagingRequests.length > 1 ? 's' : ''}
+                  </span>
+                  {canEdit && (
+                    <button
+                      onClick={() => navigateTo('/imagerie', { state: { prescribeFor: { patientId: patient?._id, patientName: `${(patient?.user as { firstName: string; lastName: string })?.firstName} ${(patient?.user as { firstName: string; lastName: string })?.lastName}` } } })}
+                      style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 8, background: 'var(--info-50)', border: '1.5px solid var(--info-200)', color: 'var(--info-700)', cursor: 'pointer', fontSize: 12.5, fontWeight: 600 }}>
+                      <Icon name="plus" size={12}/> Prescrire imagerie
+                    </button>
+                  )}
+                </div>
+              </div>
+              {patImagingRequests.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--neutral-400)' }}>
+                  <div style={{ fontSize: 40, marginBottom: 12 }}>🩻</div>
+                  <p style={{ margin: 0, fontWeight: 600 }}>Aucun examen d'imagerie prescrit</p>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  {patImagingRequests.map(req => {
+                    const st = IMG_STATUS[req.status] ?? { label: req.status, tone: 'neutral' };
+                    const completedExams = req.exams.filter(e => e.status === 'completed').length;
+                    return (
+                      <Card key={req._id} style={{ padding: 0, overflow: 'hidden', borderRadius: 14, border: '1px solid var(--neutral-100)' }}>
+                        <div style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 12, background: 'var(--neutral-50)', borderBottom: '1px solid var(--neutral-100)' }}>
+                          <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, fontWeight: 700, color: 'var(--primary-700)' }}>{req.requestNumber}</span>
+                            <Badge tone={st.tone as never} size="xs">{st.label}</Badge>
+                            <Badge tone={IMG_URGENCY_TONE[req.urgency] as never} size="xs">{IMG_URGENCY[req.urgency]}</Badge>
+                            <span style={{ fontSize: 11, color: 'var(--neutral-500)' }}>{completedExams}/{req.exams.length} examen{req.exams.length > 1 ? 's' : ''} terminé{completedExams > 1 ? 's' : ''}</span>
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--neutral-400)' }}>{imgFmtDate(req.createdAt)}</div>
+                        </div>
+                        <div style={{ padding: '12px 18px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {req.clinicalInfo && (
+                            <div style={{ fontSize: 12.5, color: 'var(--neutral-600)', fontStyle: 'italic' }}>📋 {req.clinicalInfo}</div>
+                          )}
+                          {req.exams.map(exam => (
+                            <div key={exam._id} style={{ padding: '8px 12px', borderRadius: 9, background: exam.status === 'completed' ? 'var(--success-50)' : 'var(--neutral-50)', border: `1px solid ${exam.status === 'completed' ? 'var(--success-200)' : 'var(--neutral-200)'}` }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                                <div>
+                                  <div style={{ fontSize: 13, fontWeight: 600 }}>{exam.examType.name}</div>
+                                  <div style={{ fontSize: 11, color: 'var(--neutral-500)', marginTop: 2 }}>{exam.examType.bodyPart ?? ''}</div>
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                                  {exam.images.length > 0 && (
+                                    <span style={{ fontSize: 11, color: 'var(--info-600)', background: 'var(--info-50)', padding: '2px 7px', borderRadius: 5, fontWeight: 600 }}>
+                                      {exam.images.length} image{exam.images.length > 1 ? 's' : ''}
+                                    </span>
+                                  )}
+                                  <Badge tone={exam.status === 'completed' ? 'success' : 'neutral'} size="xs">
+                                    {exam.status === 'completed' ? 'Terminé' : 'En attente'}
+                                  </Badge>
+                                </div>
+                              </div>
+                              {exam.report && (
+                                <div style={{ marginTop: 8, padding: '8px 10px', background: 'var(--teal-50)', borderRadius: 7, border: '1px solid var(--teal-200)' }}>
+                                  <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--teal-700)', marginBottom: 3 }}>Compte-rendu</div>
+                                  <p style={{ margin: '0 0 4px', fontSize: 12, color: 'var(--neutral-700)', lineHeight: 1.5 }}>{exam.report.text}</p>
+                                  {exam.report.impression && (
+                                    <p style={{ margin: 0, fontSize: 12, fontStyle: 'italic', color: 'var(--teal-800)' }}>
+                                      <strong>Conclusion :</strong> {exam.report.impression}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </Card>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {/* ── Documents ── */}
         {tab === 'documents' && (
           <div style={{ maxWidth: 900 }}>
@@ -1990,6 +2095,7 @@ function PatientsList({ onSelect }: { onSelect: (id: string) => void }) {
   const [loading,           setLoading]           = useState(true);
   const [showCreate,        setShowCreate]        = useState(false);
   const [myPatients,        setMyPatients]        = useState(false);
+  const [exporting,         setExporting]         = useState(false);
   const [activeEmergencies, setActiveEmergencies] = useState<Map<string, ActiveEmergencyInfo>>(new Map());
 
   const load = useCallback(async () => {
@@ -2008,6 +2114,33 @@ function PatientsList({ onSelect }: { onSelect: (id: string) => void }) {
   }, [page, search, filter, myPatients]);
 
   useEffect(() => { load(); }, [load]);
+
+  const handleExportPatients = async () => {
+    setExporting(true);
+    try {
+      const r = await adminGetAllPatients({ limit: 999, search: search || undefined, ...filter, myPatients: myPatients || undefined });
+      exportCSV(csvFilename('patients'), [
+        'Prénom', 'Nom', 'Email', 'Téléphone', 'Date de naissance', 'Genre',
+        'Groupe sanguin', 'Allergies', 'Pathologies chroniques',
+        'Assureur', 'N° membre', 'Couverture %', 'VIP',
+      ], r.patients.map((p: Patient) => [
+        p.user.firstName,
+        p.user.lastName,
+        p.user.email,
+        p.user.phone ?? '',
+        p.dateOfBirth ? new Date(p.dateOfBirth).toLocaleDateString('fr-FR') : '',
+        p.gender === 'M' ? 'Homme' : p.gender === 'F' ? 'Femme' : 'Autre',
+        p.bloodGroup ?? '',
+        (p.allergies ?? []).join(', '),
+        (p.chronicConditions ?? []).join(', '),
+        p.insurance?.provider ?? '',
+        p.insurance?.memberId ?? '',
+        p.insurance?.coverage ?? 0,
+        p.isVip ? 'Oui' : 'Non',
+      ]));
+    } catch { /* silent */ }
+    finally { setExporting(false); }
+  };
 
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
@@ -2036,6 +2169,14 @@ function PatientsList({ onSelect }: { onSelect: (id: string) => void }) {
                 Mes patients
               </button>
             )}
+            <button
+              onClick={handleExportPatients}
+              disabled={exporting}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, cursor: exporting ? 'default' : 'pointer', fontSize: 13, fontWeight: 600, border: '1.5px solid var(--neutral-200)', background: 'white', color: 'var(--neutral-600)', opacity: exporting ? 0.6 : 1 }}
+            >
+              <Icon name={exporting ? 'loader' : 'download'} size={13}/>
+              {exporting ? 'Export…' : 'Exporter CSV'}
+            </button>
             {authUser?.role === 'admin' && (
               <Button variant="primary" icon="plus" onClick={() => setShowCreate(true)}>Nouveau patient</Button>
             )}

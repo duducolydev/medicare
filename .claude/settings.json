@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npx tsc *)",
+      "PowerShell(head -15)",
+      "PowerShell(Set-Location \"c:\\\\medicare\\\\frontend\"; & npm install sweetalert2 2>&1; Write-Host \"EXIT: $LASTEXITCODE\")",
+      "PowerShell(cd c:\\\\medicare\\\\backend; npx tsc --noEmit 2>&1 | Where-Object { $_ -notmatch 'user\\\\.model' } | Select-Object -First 15)"
+    ]
+  }
+}

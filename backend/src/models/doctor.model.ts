@@ -19,6 +19,8 @@ export interface IDoctor extends Document {
     isAvailable: boolean;
   }[];
   isAvailableNow: boolean;
+  photo?: string;
+  featuredOnHome?: boolean;
 }
 
 const doctorSchema = new Schema<IDoctor>(
@@ -42,7 +44,9 @@ const doctorSchema = new Schema<IDoctor>(
         isAvailable: { type: Boolean, default: true },
       },
     ],
-    isAvailableNow: { type: Boolean, default: false },
+    isAvailableNow:  { type: Boolean, default: false },
+    photo:           { type: String },
+    featuredOnHome:  { type: Boolean, default: false },
   },
   { timestamps: true }
 );

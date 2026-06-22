@@ -6,6 +6,7 @@ import {
   getLabTests, createLabTest, updateLabTest, deleteLabTestEntry, permanentDeleteLabTest,
   type LabTest, type LabCategory,
 } from '../../../services/laboratory';
+import { confirmDelete } from '../../../lib/confirm';
 
 // ── Constantes ────────────────────────────────────────────────────────────────
 
@@ -296,7 +297,7 @@ export default function TabLaboratoire() {
   };
 
   const handleDelete = async (test: LabTest) => {
-    if (!window.confirm(`Supprimer définitivement "${test.name}" ?\n\nCette action est irréversible. L'analyse sera refusée si elle est déjà utilisée dans des demandes.`)) return;
+    if (!await confirmDelete(`Supprimer "${test.name}" ?`, 'Cette action est irréversible. L\'analyse sera refusée si elle est déjà utilisée dans des demandes.')) return;
     setDeleting(test._id); setDeleteError('');
     try {
       await permanentDeleteLabTest(test._id);

@@ -107,6 +107,67 @@ export const LineChart: React.FC<{
   );
 };
 
+// Bar Chart
+export const BarChart: React.FC<{
+  data:      { label: string; value: number; color?: string }[];
+  height?:   number;
+  maxValue?: number;
+  formatY?:  (v: number) => string;
+}> = ({ data, height = 180, maxValue, formatY }) => {
+  const max    = maxValue ?? (Math.max(...data.map(d => d.value)) * 1.1 || 1);
+  const w      = 600;
+  const padL   = 36, padR = 10, padT = 10, padB = 28;
+  const innerW = w - padL - padR;
+  const innerH = height - padT - padB;
+  const bw     = Math.min(36, (innerW / data.length) * 0.5);
+  const gap    = innerW / data.length;
+  const fmt    = formatY ?? ((v: number) => v >= 1000 ? `${Math.round(v / 1000)}k` : String(v));
+
+  return (
+    <svg viewBox={`0 0 ${w} ${height}`} style={{ width: '100%', height }}>
+      {[0, 0.25, 0.5, 0.75, 1].map((p, i) => (
+        <g key={i}>
+          <line x1={padL} y1={padT + innerH * p} x2={w - padR} y2={padT + innerH * p} stroke="var(--neutral-100)" strokeWidth="1" />
+          <text x={padL - 4} y={padT + innerH * p + 3} fontSize="9" fill="var(--neutral-400)" textAnchor="end" fontFamily="var(--font-mono)">
+            {fmt(max * (1 - p))}
+          </text>
+        </g>
+      ))}
+      {data.map((d, i) => {
+        const bh  = (d.value / max) * innerH;
+        const x   = padL + gap * i + gap / 2 - bw / 2;
+        const y   = padT + innerH - bh;
+        const col = d.color ?? 'var(--primary-500)';
+        return (
+          <g key={i}>
+            <rect x={x} y={y} width={bw} height={Math.max(bh, 2)} rx="3" fill={col} opacity="0.85" />
+            <text x={x + bw / 2} y={height - 8} fontSize="10" fill="var(--neutral-500)" textAnchor="middle">{d.label}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+};
+
+// Horizontal bar
+export const HBar: React.FC<{
+  label:   string;
+  value:   number;
+  max:     number;
+  color?:  string;
+  suffix?: string;
+}> = ({ label, value, max, color = 'var(--primary-500)', suffix = '' }) => (
+  <div style={{ marginBottom: 10 }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, fontSize: 12 }}>
+      <span style={{ color: 'var(--neutral-700)', fontWeight: 500 }}>{label}</span>
+      <span style={{ color: 'var(--neutral-500)', fontFamily: 'var(--font-mono)' }}>{value}{suffix}</span>
+    </div>
+    <div style={{ height: 6, background: 'var(--neutral-100)', borderRadius: 4, overflow: 'hidden' }}>
+      <div style={{ height: '100%', width: `${Math.min(100, (value / max) * 100)}%`, background: color, borderRadius: 4, transition: 'width 0.6s ease' }} />
+    </div>
+  </div>
+);
+
 // Donut Chart
 export const Donut: React.FC<{
   data: { value: number; color: string }[];

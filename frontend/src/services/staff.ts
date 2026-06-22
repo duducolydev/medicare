@@ -43,12 +43,20 @@ export const adminResendDoctorEmail = (id: string) =>
 
 // ── Personnel non médecin ─────────────────────────────────────────────────────
 
+export interface DriverLicense {
+  number: string;
+  category: string;
+  expiryDate: string;
+}
+
 export interface CreateStaffPayload {
   email: string;
   firstName: string;
   lastName: string;
   phone?: string;
   roleId: string;
+  position?: string;
+  driverLicense?: DriverLicense;
 }
 
 export const adminGetAllStaff = (params?: Record<string, unknown>) =>
@@ -57,7 +65,7 @@ export const adminGetAllStaff = (params?: Record<string, unknown>) =>
 export const adminCreateStaff = (payload: CreateStaffPayload) =>
   api.post('/staff', payload).then(r => r.data);
 
-export const adminUpdateStaff = (id: string, payload: Partial<CreateStaffPayload>) =>
+export const adminUpdateStaff = (id: string, payload: Partial<CreateStaffPayload> & Record<string, unknown>) =>
   api.patch(`/staff/${id}`, payload).then(r => r.data);
 
 export const adminDeleteStaff = (id: string) =>

@@ -4,6 +4,7 @@ import Card from '../../../components/ui/Card';
 import Button from '../../../components/ui/Button';
 import Icon from '../../../components/ui/Icon';
 import { Input } from '../../../components/ui/Input';
+import { confirmDelete, confirmAction } from '../../../lib/confirm';
 
 type Action = 'view' | 'create' | 'edit' | 'delete' | 'export';
 
@@ -28,6 +29,7 @@ const MODULES = [
   { id: 'facturation',     label: 'Facturation',         group: 'Administratif'},
   { id: 'paiements',       label: 'Paiements',           group: 'Administratif'},
   { id: 'assurances',      label: 'Assurances',          group: 'Administratif'},
+  { id: 'approvisionnement', label: 'Approvisionnement', group: 'Administratif'},
   { id: 'personnel',       label: 'Personnel RH',        group: 'RH'         },
   { id: 'planning',        label: 'Planning & Gardes',   group: 'RH'         },
   { id: 'analytique',      label: 'Analytique',          group: 'Analytique' },
@@ -176,7 +178,7 @@ export default function TabRoles() {
 
   const resetToDefault = async () => {
     if (!selected?.isSystem) return;
-    if (!window.confirm(`Réinitialiser les permissions de "${selected.name}" à leurs valeurs par défaut ?`)) return;
+    if (!await confirmAction({ title: `Réinitialiser "${selected.name}" ?`, text: 'Les permissions seront remises aux valeurs par défaut.', confirmLabel: 'Réinitialiser', danger: false })) return;
     setResetting(true);
     try {
       const { data } = await api.post(`/roles/${selected._id}/reset`);
@@ -203,7 +205,7 @@ export default function TabRoles() {
   // ── Supprimer un rôle ────────────────────────────────────────────────────────
 
   const deleteRole = async (r: Role) => {
-    if (!window.confirm(`Supprimer le rôle "${r.name}" ? Les utilisateurs avec ce rôle n'auront plus de permissions.`)) return;
+    if (!await confirmDelete(`Supprimer le rôle "${r.name}" ?`, 'Les utilisateurs avec ce rôle n\'auront plus de permissions.')) return;
     await api.delete(`/roles/${r._id}`);
     const next = roles.filter(x => x._id !== r._id);
     setRoles(next);

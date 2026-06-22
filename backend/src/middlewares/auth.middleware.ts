@@ -11,9 +11,14 @@ declare global {
   }
 }
 
+const COOKIE_NAME = 'mc_jwt';
+
 export const authenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  const token = req.headers.authorization?.split(' ')[1];
-  if (!token) { res.status(401).json({ message: 'Non authentifié. Token manquant.' }); return; }
+  // Cookie en priorité, puis Bearer token (rétrocompatibilité API externe)
+  const token = req.cookies?.[COOKIE_NAME]
+    ?? req.headers.authorization?.split(' ')[1];
+
+  if (!token) { res.status(401).json({ message: 'Non authentifié.' }); return; }
 
   try {
     const { id, role } = jwt.verify(token, process.env.JWT_SECRET!) as JwtPayload;
@@ -22,7 +27,7 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
     req.user = { id, role, roleId: user.roleRef?.toString() };
     next();
   } catch {
-    res.status(401).json({ message: 'Token invalide ou expiré.' });
+    res.status(401).json({ message: 'Session expirée. Reconnectez-vous.' });
   }
 };
 
@@ -35,8 +40,6 @@ export const authorize = (...roles: UserRole[]) =>
     next();
   };
 
-// Vérifie qu'un utilisateur a la permission module/action dans son rôle détaillé.
-// Les admins passent toujours. Les autres rôles sont vérifiés contre roleRef.
 export const checkPermission = (module: ModuleId, action: Action) =>
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     if (req.user?.role === 'admin') { next(); return; }

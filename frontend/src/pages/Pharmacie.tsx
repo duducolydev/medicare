@@ -12,6 +12,7 @@ import {
 } from '../services/pharmacy';
 import { adminGetAllPatients } from '../services/patients';
 import type { Patient } from '../types';
+import { confirmAction, confirmDelete } from '../lib/confirm';
 
 // ── Constantes ─────────────────────────────────────────────────────────────────
 
@@ -536,7 +537,7 @@ export default function Pharmacie() {
   }, []);
 
   const handleCancelDispensing = async (id: string) => {
-    if (!window.confirm('Annuler cette dispensation et remettre le stock ?')) return;
+    if (!await confirmAction({ title: 'Annuler cette dispensation ?', text: 'Le stock sera remis à jour.', confirmLabel: 'Annuler la dispensation', danger: true })) return;
     try {
       await cancelDispensing(id);
       loadDispensings(); loadStock();

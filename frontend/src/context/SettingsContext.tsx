@@ -66,7 +66,7 @@ const DEFAULTS: AppSettings = {
     agenda: true, consultations: true, teleconsultation: true, bloc: false,
     maternite: false, laboratoire: true, imagerie: false, pharmacie: true,
     soinsInfirmiers: true, facturation: true, paiements: true, assurances: true,
-    comptabilite: false, approvisionnement: false, personnel: true,
+    comptabilite: false, approvisionnement: true, personnel: true,
     planning: false, conges: false, analytique: true, rapports: true,
     qualite: false, notifications: true, messagerie: true, portailPatient: true,
     equipements: false, transport: false, morgue: false,

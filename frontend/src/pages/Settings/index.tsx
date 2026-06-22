@@ -12,8 +12,11 @@ import TabNotifications from './tabs/Notifications';
 import TabSecurity     from './tabs/Security';
 import TabLaboratoire  from './tabs/Laboratoire';
 import TabPharmacie   from './tabs/Pharmacie';
+import TabImagerie    from './tabs/Imagerie';
+import TabVitrine     from './tabs/Vitrine';
+import TabAuditLog   from './tabs/AuditLog';
 
-type SectionId = 'general' | 'modules' | 'roles' | 'users' | 'preferences' | 'hours' | 'notifications' | 'security' | 'laboratoire' | 'pharmacie';
+type SectionId = 'general' | 'modules' | 'roles' | 'users' | 'preferences' | 'hours' | 'notifications' | 'security' | 'laboratoire' | 'pharmacie' | 'imagerie' | 'vitrine' | 'audit';
 
 const SECTIONS: { id: SectionId; label: string; icon: string; description: string }[] = [
   { id: 'general',       label: 'Identité & branding',     icon: 'building',   description: 'Nom, logo, couleurs, coordonnées'      },
@@ -25,7 +28,10 @@ const SECTIONS: { id: SectionId; label: string; icon: string; description: strin
   { id: 'notifications', label: 'Notifications',            icon: 'bell',       description: 'SMS, email, rappels'                   },
   { id: 'security',      label: 'Sécurité',                 icon: 'shield',     description: 'Sessions, mots de passe, 2FA'          },
   { id: 'laboratoire',  label: 'Catalogue d\'analyses',   icon: 'flask',      description: 'Gérez les analyses et leurs tarifs'    },
-  { id: 'pharmacie',   label: 'Catalogue médicaments',  icon: 'package',    description: 'Médicaments, formes, prix, seuils alerte' },
+  { id: 'pharmacie',   label: 'Catalogue médicaments',  icon: 'package',    description: 'Médicaments, formes, prix, seuils alerte'    },
+  { id: 'imagerie',  label: 'Catalogue imagerie',    icon: 'camera',     description: 'Types d\'examens, tarifs, préparations'       },
+  { id: 'vitrine',    label: 'Page d\'accueil vitrine', icon: 'layout',     description: 'Contenu dynamique de la page publique'   },
+  { id: 'audit',      label: 'Journal d\'audit',        icon: 'clock',      description: 'Historique de toutes les actions du système' },
 ];
 
 export default function Settings() {
@@ -84,6 +90,9 @@ export default function Settings() {
             {active === 'security'      && <TabSecurity />}
             {active === 'laboratoire'   && <TabLaboratoire />}
             {active === 'pharmacie'     && <TabPharmacie />}
+            {active === 'imagerie'      && <TabImagerie />}
+            {active === 'vitrine'       && <TabVitrine />}
+            {active === 'audit'         && <TabAuditLog />}
           </div>
         </main>
       </div>

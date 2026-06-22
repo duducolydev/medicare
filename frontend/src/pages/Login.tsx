@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import { Logo, Button, Icon, Badge } from '../components/ui';
@@ -14,9 +14,13 @@ const DEMO_ACCOUNTS = [
 ];
 
 export default function Login() {
-  const { login }    = useAuth();
+  const { login, verify2FA, isAuthenticated } = useAuth();
   const navigate     = useNavigate();
   const { settings } = useSettings();
+
+  useEffect(() => {
+    if (isAuthenticated) navigate('/dashboard', { replace: true });
+  }, [isAuthenticated, navigate]);
 
   const structureName = settings?.structureName ?? 'MediCare';
   const structureLogo = settings?.logo;
@@ -28,16 +32,39 @@ export default function Login() {
   const [loading,  setLoading]  = useState(false);
   const [error,    setError]    = useState('');
 
+  // 2FA
+  const [needs2FA, setNeeds2FA] = useState(false);
+  const [totpCode, setTotpCode] = useState('');
+  const totpRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (needs2FA) totpRef.current?.focus();
+  }, [needs2FA]);
+
+  const handleTotpInput = (val: string) => {
+    setTotpCode(val.replace(/\D/g, '').slice(0, 6));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setLoading(true);
     try {
-      const role = await login(email, password);
-      navigate(role === 'patient' ? '/portal' : '/dashboard');
+      if (needs2FA) {
+        const role = await verify2FA(totpCode);
+        navigate(role === 'patient' ? '/portal' : '/dashboard');
+      } else {
+        const result = await login(email, password);
+        if (result.requiresTwoFactor) {
+          setNeeds2FA(true);
+        } else {
+          navigate(result.role === 'patient' ? '/portal' : '/dashboard');
+        }
+      }
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      setError(msg || 'Email ou mot de passe incorrect.');
+      setError(msg || (needs2FA ? 'Code invalide. Vérifiez votre application TOTP.' : 'Email ou mot de passe incorrect.'));
+      if (needs2FA) setTotpCode('');
     } finally {
       setLoading(false);
     }
@@ -47,6 +74,8 @@ export default function Login() {
     setEmail(acc.email);
     setPassword(acc.pwd);
     setError('');
+    setNeeds2FA(false);
+    setTotpCode('');
   };
 
   return (
@@ -57,9 +86,7 @@ export default function Login() {
         flex: 1, position: 'relative', overflow: 'hidden',
         background: 'linear-gradient(155deg, var(--primary-900) 0%, var(--primary-700) 100%)',
       }}>
-        {/* Photo */}
         <div style={{ position: 'absolute', inset: 0, background: `url(${HERO_PHOTO}) center/cover`, opacity: 0.2 }}/>
-        {/* Hex pattern */}
         <svg style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0.07 }}>
           <defs>
             <pattern id="hex" width="40" height="46" patternUnits="userSpaceOnUse">
@@ -70,7 +97,6 @@ export default function Login() {
         </svg>
 
         <div style={{ position: 'relative', zIndex: 1, padding: '52px 56px', display: 'flex', flexDirection: 'column', height: '100%' }}>
-          {/* Logo */}
           {structureLogo
             ? <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                 <img src={structureLogo} alt={structureName} style={{ height: 36, objectFit: 'contain', filter: 'brightness(0) invert(1)' }}/>
@@ -79,22 +105,17 @@ export default function Login() {
             : <Logo color="white" accent="var(--teal-300)"/>
           }
 
-          {/* Contenu central */}
           <div style={{ marginTop: 'auto', marginBottom: 52 }}>
             <Badge tone="teal" size="md" style={{ marginBottom: 24 }}>Portail Patient</Badge>
 
             <h2 style={{
               fontSize: 42, fontWeight: 800, color: 'white',
-              letterSpacing: '-0.03em', lineHeight: 1.1, marginBottom: 20,
-              maxWidth: 460,
+              letterSpacing: '-0.03em', lineHeight: 1.1, marginBottom: 20, maxWidth: 460,
             }}>
               {slogan}
             </h2>
 
-            <p style={{
-              fontSize: 16, color: 'rgba(255,255,255,0.72)', lineHeight: 1.65,
-              maxWidth: 400, marginBottom: 44,
-            }}>
+            <p style={{ fontSize: 16, color: 'rgba(255,255,255,0.72)', lineHeight: 1.65, maxWidth: 400, marginBottom: 44 }}>
               Consultez vos rendez-vous, prenez de nouveaux RDV et accédez à votre dossier médical depuis un seul espace.
             </p>
 
@@ -118,7 +139,6 @@ export default function Login() {
       }}>
         <div style={{ width: '100%', maxWidth: 400 }}>
 
-          {/* Logo */}
           <div style={{ marginBottom: 36 }}>
             {structureLogo
               ? <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -129,12 +149,35 @@ export default function Login() {
             }
           </div>
 
-          <h1 style={{ fontSize: 28, fontWeight: 800, color: 'var(--neutral-900)', letterSpacing: '-0.025em', marginBottom: 8 }}>
-            Bienvenue 👋
-          </h1>
-          <p style={{ color: 'var(--neutral-500)', fontSize: 14, marginBottom: 32, lineHeight: 1.5 }}>
-            Connectez-vous pour accéder à votre espace personnel.
-          </p>
+          {/* Étape 1 : titre */}
+          {!needs2FA && (
+            <>
+              <h1 style={{ fontSize: 28, fontWeight: 800, color: 'var(--neutral-900)', letterSpacing: '-0.025em', marginBottom: 8 }}>
+                Bienvenue 👋
+              </h1>
+              <p style={{ color: 'var(--neutral-500)', fontSize: 14, marginBottom: 32, lineHeight: 1.5 }}>
+                Connectez-vous pour accéder à votre espace personnel.
+              </p>
+            </>
+          )}
+
+          {/* Étape 2 : titre 2FA */}
+          {needs2FA && (
+            <div style={{ marginBottom: 32 }}>
+              <div style={{
+                width: 52, height: 52, borderRadius: 16, marginBottom: 20,
+                background: 'var(--primary-50)', display: 'flex', alignItems: 'center', justifyContent: 'center',
+              }}>
+                <Icon name="shield" size={24} color="var(--primary-700)"/>
+              </div>
+              <h1 style={{ fontSize: 24, fontWeight: 800, color: 'var(--neutral-900)', letterSpacing: '-0.025em', marginBottom: 8 }}>
+                Vérification en deux étapes
+              </h1>
+              <p style={{ color: 'var(--neutral-500)', fontSize: 14, lineHeight: 1.5 }}>
+                Entrez le code à 6 chiffres généré par votre application d'authentification (Google Authenticator, Authy…).
+              </p>
+            </div>
+          )}
 
           {/* Erreur */}
           {error && (
@@ -146,74 +189,123 @@ export default function Login() {
 
           {/* Formulaire */}
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--neutral-700)' }}>Email</span>
-              <div style={{ display: 'flex', alignItems: 'center', background: 'white', border: '1.5px solid var(--neutral-200)', borderRadius: 12, height: 46, padding: '0 14px', gap: 10, boxShadow: 'var(--shadow-xs)' }}>
-                <Icon name="mail" size={16} color="var(--neutral-400)"/>
-                <input
-                  type="email" value={email} onChange={e => setEmail(e.target.value)}
-                  placeholder="votre@email.sn" required
-                  style={{ flex: 1, border: 'none', outline: 'none', fontSize: 14, background: 'transparent', fontFamily: 'inherit' }}
-                />
-              </div>
-            </label>
 
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--neutral-700)' }}>Mot de passe</span>
-                <a href="#" style={{ fontSize: 12, color: 'var(--primary-700)', fontWeight: 600, textDecoration: 'none' }}>Oublié ?</a>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', background: 'white', border: '1.5px solid var(--neutral-200)', borderRadius: 12, height: 46, padding: '0 14px', gap: 10, boxShadow: 'var(--shadow-xs)' }}>
-                <Icon name="shield" size={16} color="var(--neutral-400)"/>
-                <input
-                  type={showPwd ? 'text' : 'password'} value={password}
-                  onChange={e => setPassword(e.target.value)} required
-                  placeholder="••••••••"
-                  style={{ flex: 1, border: 'none', outline: 'none', fontSize: 14, background: 'transparent', fontFamily: 'inherit' }}
-                />
-                <button type="button" onClick={() => setShowPwd(s => !s)}
-                  style={{ color: 'var(--neutral-400)', padding: 4, background: 'none', border: 'none', cursor: 'pointer' }}>
-                  <Icon name={showPwd ? 'x' : 'check'} size={16}/>
-                </button>
-              </div>
-            </label>
+            {/* Champs email + mot de passe (étape 1) */}
+            {!needs2FA && (
+              <>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--neutral-700)' }}>Email</span>
+                  <div style={{ display: 'flex', alignItems: 'center', background: 'white', border: '1.5px solid var(--neutral-200)', borderRadius: 12, height: 46, padding: '0 14px', gap: 10, boxShadow: 'var(--shadow-xs)' }}>
+                    <Icon name="mail" size={16} color="var(--neutral-400)"/>
+                    <input
+                      type="email" value={email} onChange={e => setEmail(e.target.value)}
+                      placeholder="votre@email.sn" required
+                      style={{ flex: 1, border: 'none', outline: 'none', fontSize: 14, background: 'transparent', fontFamily: 'inherit' }}
+                    />
+                  </div>
+                </label>
 
-            <Button type="submit" variant="primary" size="lg" fullWidth loading={loading} iconRight="arrow-right" style={{ marginTop: 4 }}>
-              {loading ? 'Connexion…' : 'Se connecter'}
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--neutral-700)' }}>Mot de passe</span>
+                    <Link to="/forgot-password" style={{ fontSize: 12, color: 'var(--primary-700)', fontWeight: 600, textDecoration: 'none' }}>Oublié ?</Link>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', background: 'white', border: '1.5px solid var(--neutral-200)', borderRadius: 12, height: 46, padding: '0 14px', gap: 10, boxShadow: 'var(--shadow-xs)' }}>
+                    <Icon name="shield" size={16} color="var(--neutral-400)"/>
+                    <input
+                      type={showPwd ? 'text' : 'password'} value={password}
+                      onChange={e => setPassword(e.target.value)} required placeholder="••••••••"
+                      style={{ flex: 1, border: 'none', outline: 'none', fontSize: 14, background: 'transparent', fontFamily: 'inherit' }}
+                    />
+                    <button type="button" onClick={() => setShowPwd(s => !s)}
+                      style={{ color: 'var(--neutral-400)', padding: 4, background: 'none', border: 'none', cursor: 'pointer' }}>
+                      <Icon name={showPwd ? 'x' : 'check'} size={16}/>
+                    </button>
+                  </div>
+                </label>
+              </>
+            )}
+
+            {/* Code TOTP (étape 2) */}
+            {needs2FA && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--neutral-700)' }}>Code d'authentification</span>
+                <input
+                  ref={totpRef}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={totpCode}
+                  onChange={e => handleTotpInput(e.target.value)}
+                  placeholder="000000"
+                  maxLength={6}
+                  required
+                  style={{
+                    height: 60, border: '1.5px solid var(--neutral-200)', borderRadius: 12,
+                    fontSize: 34, fontFamily: 'var(--font-mono)', fontWeight: 700,
+                    letterSpacing: '0.3em', textAlign: 'center', outline: 'none',
+                    background: 'white', boxShadow: 'var(--shadow-xs)', color: 'var(--neutral-900)',
+                  }}
+                />
+                <div style={{ fontSize: 12, color: 'var(--neutral-400)', textAlign: 'center' }}>
+                  Code valable 30 secondes
+                </div>
+              </div>
+            )}
+
+            <Button
+              type="submit" variant="primary" size="lg" fullWidth
+              loading={loading} iconRight="arrow-right"
+              disabled={needs2FA && totpCode.length < 6}
+              style={{ marginTop: 4 }}
+            >
+              {loading ? (needs2FA ? 'Vérification…' : 'Connexion…') : (needs2FA ? 'Vérifier le code' : 'Se connecter')}
             </Button>
+
+            {needs2FA && (
+              <button
+                type="button"
+                onClick={() => { setNeeds2FA(false); setTotpCode(''); setError(''); }}
+                style={{ fontSize: 13, color: 'var(--neutral-500)', background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline', textAlign: 'center' }}
+              >
+                ← Retour à la connexion
+              </button>
+            )}
           </form>
 
           {/* Comptes de démo */}
-          <div style={{ marginTop: 28, padding: '16px', background: 'var(--sky-50)', borderRadius: 14, border: '1px solid var(--sky-200)' }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--primary-700)', marginBottom: 10 }}>
-              Comptes de démo
+          {!needs2FA && (
+            <div style={{ marginTop: 28, padding: '16px', background: 'var(--sky-50)', borderRadius: 14, border: '1px solid var(--sky-200)' }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--primary-700)', marginBottom: 10 }}>
+                Comptes de démo
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {DEMO_ACCOUNTS.map(d => (
+                  <button key={d.email} onClick={() => fillDemo(d)}
+                    style={{
+                      display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                      padding: '8px 12px', borderRadius: 10,
+                      border: '1px solid var(--sky-200)', background: 'white',
+                      cursor: 'pointer', textAlign: 'left',
+                    }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--neutral-900)' }}>{d.name}</div>
+                      <div style={{ fontSize: 11, color: 'var(--neutral-500)', marginTop: 1 }}>{d.email}</div>
+                    </div>
+                    <Badge
+                      tone={d.role === 'Admin' ? 'danger' : d.role === 'Médecin' ? 'primary' : 'success'}
+                      size="xs"
+                    >
+                      {d.detail}
+                    </Badge>
+                  </button>
+                ))}
+              </div>
+              <div style={{ fontSize: 10.5, color: 'var(--neutral-400)', marginTop: 8, textAlign: 'center' }}>
+                Cliquez sur un compte pour le pré-remplir
+              </div>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {DEMO_ACCOUNTS.map(d => (
-                <button key={d.email} onClick={() => fillDemo(d)}
-                  style={{
-                    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                    padding: '8px 12px', borderRadius: 10,
-                    border: '1px solid var(--sky-200)', background: 'white',
-                    cursor: 'pointer', textAlign: 'left',
-                  }}>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--neutral-900)' }}>{d.name}</div>
-                    <div style={{ fontSize: 11, color: 'var(--neutral-500)', marginTop: 1 }}>{d.email}</div>
-                  </div>
-                  <Badge
-                    tone={d.role === 'Admin' ? 'danger' : d.role === 'Médecin' ? 'primary' : 'success'}
-                    size="xs"
-                  >
-                    {d.detail}
-                  </Badge>
-                </button>
-              ))}
-            </div>
-            <div style={{ fontSize: 10.5, color: 'var(--neutral-400)', marginTop: 8, textAlign: 'center' }}>
-              Cliquez sur un compte pour le pré-remplir
-            </div>
-          </div>
+          )}
 
         </div>
       </div>

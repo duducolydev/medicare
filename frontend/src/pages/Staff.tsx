@@ -296,11 +296,23 @@ const CreateDoctorModal: React.FC<{
   );
 };
 
+// ── Constantes poste & permis ─────────────────────────────────────────────────
+
+const STAFF_POSITIONS = [
+  'Infirmier(ère)', 'Aide-soignant(e)', 'Secrétaire médical(e)',
+  'Technicien(ne) de laboratoire', "Technicien(ne) d'imagerie",
+  'Sage-femme', 'Préparateur(trice) en pharmacie',
+  "Ambulancier(ère)", 'Chauffeur',
+  'Agent de sécurité', "Agent d'entretien", 'Administratif(ve)', 'Autre',
+];
+const DRIVER_POSITIONS = ['Chauffeur', "Ambulancier(ère)"];
+
 // ── Formulaire création personnel ─────────────────────────────────────────────
 
 interface StaffFormData {
   firstName: string; lastName: string; email: string; phone: string;
-  roleId: string;
+  roleId: string; position: string;
+  dlNumber: string; dlCategory: string; dlExpiry: string;
 }
 
 const CreateStaffModal: React.FC<{
@@ -319,9 +331,14 @@ const CreateStaffModal: React.FC<{
     email:     initial?.email     ?? '',
     phone:     initial?.phone     ?? '',
     roleId:    (initial?.roleRef as any)?._id ?? '',
+    position:  initial?.position  ?? '',
+    dlNumber:  initial?.driverLicense?.number   ?? '',
+    dlCategory:initial?.driverLicense?.category ?? '',
+    dlExpiry:  initial?.driverLicense?.expiryDate ? new Date(initial.driverLicense.expiryDate).toISOString().slice(0,10) : '',
   });
 
   const set = (k: keyof StaffFormData, v: string) => setForm(f => ({ ...f, [k]: v }));
+  const isDriver = DRIVER_POSITIONS.includes(form.position);
 
   const handleSave = async () => {
     if (!form.firstName || !form.lastName || !form.email || !form.roleId) {
@@ -329,10 +346,17 @@ const CreateStaffModal: React.FC<{
     }
     setSaving(true); setError('');
     try {
+      const driverLicense = isDriver && form.dlNumber
+        ? { number: form.dlNumber, category: form.dlCategory, expiryDate: form.dlExpiry }
+        : undefined;
+      const commonPayload = {
+        firstName: form.firstName, lastName: form.lastName, phone: form.phone,
+        roleId: form.roleId, position: form.position || undefined, driverLicense,
+      };
       if (isEdit && initial) {
-        await adminUpdateStaff(initial._id, { firstName: form.firstName, lastName: form.lastName, phone: form.phone, roleId: form.roleId });
+        await adminUpdateStaff(initial._id, commonPayload);
       } else {
-        await adminCreateStaff({ email: form.email, firstName: form.firstName, lastName: form.lastName, phone: form.phone, roleId: form.roleId });
+        await adminCreateStaff({ email: form.email, ...commonPayload });
       }
       onSave();
     } catch (e: any) {
@@ -343,7 +367,7 @@ const CreateStaffModal: React.FC<{
   const nonDoctorRoles = roles.filter(r => r.code !== 'admin' && r.code !== 'doctor');
 
   return (
-    <Modal title={isEdit ? 'Modifier le personnel' : 'Ajouter un membre du personnel'} onClose={onClose}>
+    <Modal title={isEdit ? 'Modifier le personnel' : 'Ajouter un membre du personnel'} onClose={onClose} wide>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={grid2}>
           <Field label="Prénom" required>
@@ -357,9 +381,41 @@ const CreateStaffModal: React.FC<{
           <input style={input} type="email" value={form.email} onChange={e => set('email', e.target.value)}
             placeholder="a.sarr@clinique.sn" disabled={isEdit} />
         </Field>
-        <Field label="Téléphone">
-          <input style={input} value={form.phone} onChange={e => set('phone', e.target.value)} placeholder="+221 77 000 00 00" />
-        </Field>
+        <div style={grid2}>
+          <Field label="Téléphone">
+            <input style={input} value={form.phone} onChange={e => set('phone', e.target.value)} placeholder="+221 77 000 00 00" />
+          </Field>
+          <Field label="Poste / Fonction">
+            <select style={input} value={form.position} onChange={e => set('position', e.target.value)}>
+              <option value="">— Sélectionner —</option>
+              {STAFF_POSITIONS.map(p => <option key={p} value={p}>{p}</option>)}
+            </select>
+          </Field>
+        </div>
+
+        {/* Section permis de conduire — visible uniquement si poste chauffeur */}
+        {isDriver && (
+          <div style={{ border: '1.5px solid #bfdbfe', borderRadius: 12, padding: '14px 16px', background: '#eff6ff' }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e40af', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
+              🚗 Permis de conduire
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
+              <Field label="N° de permis">
+                <input style={input} value={form.dlNumber} onChange={e => set('dlNumber', e.target.value)} placeholder="DKR-B-2020-000000" />
+              </Field>
+              <Field label="Catégorie">
+                <select style={input} value={form.dlCategory} onChange={e => set('dlCategory', e.target.value)}>
+                  <option value="">—</option>
+                  {['A','B','C','D','E','BC','BD','BE','CE'].map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </Field>
+              <Field label="Date d'expiration">
+                <input type="date" style={input} value={form.dlExpiry} onChange={e => set('dlExpiry', e.target.value)} />
+              </Field>
+            </div>
+          </div>
+        )}
+
         <Field label="Rôle / Fonction" required hint="Détermine les permissions d'accès aux modules.">
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
             {nonDoctorRoles.map(r => (
@@ -714,7 +770,7 @@ const Staff: React.FC = () => {
                     <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                       <thead>
                         <tr style={{ borderBottom: '1px solid var(--neutral-100)', background: 'var(--neutral-50)' }}>
-                          {['Membre', 'Rôle / Fonction', 'Email', 'Statut', ...(canManage ? [''] : [])].map(h => (
+                          {['Membre', 'Poste', 'Rôle / Fonction', 'Statut', ...(canManage ? [''] : [])].map(h => (
                             <th key={h} style={{ padding: '10px 16px', textAlign: 'left', fontSize: 12, fontWeight: 600, color: 'var(--neutral-500)', whiteSpace: 'nowrap' }}>{h}</th>
                           ))}
                         </tr>
@@ -722,23 +778,37 @@ const Staff: React.FC = () => {
                       <tbody>
                         {filteredStaff.map((s, i) => {
                           const roleRef = s.roleRef as StaffRole | undefined;
+                          const isDriver = s.position && DRIVER_POSITIONS.includes(s.position);
+                          const dlExpiry = s.driverLicense?.expiryDate;
+                          const dlDaysLeft = dlExpiry ? Math.ceil((new Date(dlExpiry).getTime() - Date.now()) / 86_400_000) : null;
+                          const dlExpired  = dlDaysLeft !== null && dlDaysLeft <= 0;
+                          const dlExpiring = dlDaysLeft !== null && dlDaysLeft > 0 && dlDaysLeft <= 30;
                           return (
-                            <tr key={s._id} style={{ borderBottom: i < filteredStaff.length - 1 ? '1px solid var(--neutral-50)' : 'none', transition: 'background .1s' }}
-                              onMouseEnter={e => e.currentTarget.style.background = 'var(--neutral-50)'}
-                              onMouseLeave={e => e.currentTarget.style.background = 'white'}>
+                            <tr key={s._id} style={{ borderBottom: i < filteredStaff.length - 1 ? '1px solid var(--neutral-50)' : 'none', transition: 'background .1s', background: dlExpired ? '#fff5f5' : undefined }}
+                              onMouseEnter={e => e.currentTarget.style.background = dlExpired ? '#fee2e2' : 'var(--neutral-50)'}
+                              onMouseLeave={e => e.currentTarget.style.background = dlExpired ? '#fff5f5' : 'white'}>
                               <td style={{ padding: '12px 16px' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                                   <Avatar src={avatarUrl(s.avatar)} name={initials(s)} size={36} color={roleRef?.color ?? '#7C3AED'} />
                                   <div>
-                                    <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--neutral-900)' }}>{s.firstName} {s.lastName}</div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                      <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--neutral-900)' }}>{s.firstName} {s.lastName}</span>
+                                      {isDriver && (
+                                        <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 10, background: dlExpired ? '#fecaca' : '#bfdbfe', color: dlExpired ? '#dc2626' : '#1e40af' }}>
+                                          🚗 {dlExpired ? 'Permis expiré !' : dlExpiring ? `J-${dlDaysLeft}` : 'Chauffeur'}
+                                        </span>
+                                      )}
+                                    </div>
                                     <div style={{ fontSize: 12, color: 'var(--neutral-500)' }}>{s.phone ?? '—'}</div>
                                   </div>
                                 </div>
                               </td>
+                              <td style={{ padding: '12px 16px', fontSize: 13, color: 'var(--neutral-600)' }}>
+                                {s.position ?? <span style={{ color: 'var(--neutral-300)' }}>—</span>}
+                              </td>
                               <td style={{ padding: '12px 16px' }}>
                                 <RoleBadge role={roleRef ?? null} fallback="Non assigné" />
                               </td>
-                              <td style={{ padding: '12px 16px', fontSize: 13, color: 'var(--neutral-600)' }}>{s.email}</td>
                               <td style={{ padding: '12px 16px' }}>
                                 <StatusBadge active={s.isActive} />
                               </td>

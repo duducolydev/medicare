@@ -6,6 +6,7 @@ import {
   getDrugs, createDrug, updateDrug, deactivateDrug, permanentDeleteDrug,
   type Drug, type DrugCategory, type DrugForm,
 } from '../../../services/pharmacy';
+import { confirmDelete } from '../../../lib/confirm';
 
 // ── Constantes ────────────────────────────────────────────────────────────────
 
@@ -319,7 +320,7 @@ export default function TabPharmacie() {
 
   const handleDelete = async (drug: Drug) => {
     setDeleteError('');
-    if (!window.confirm(`Supprimer définitivement "${drug.name}" ?\n\nCette action est irréversible. Les lots de stock associés seront également supprimés.`)) return;
+    if (!await confirmDelete(`Supprimer "${drug.name}" ?`, 'Cette action est irréversible. Les lots de stock associés seront également supprimés.')) return;
     setDeleting(drug._id);
     try {
       await permanentDeleteDrug(drug._id);

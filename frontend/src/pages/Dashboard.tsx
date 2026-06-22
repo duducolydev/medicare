@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useCurrencySymbol } from '../context/SettingsContext';
@@ -9,23 +9,85 @@ import Icon from '../components/ui/Icon';
 import { formatTopbarDate } from '../utils/date';
 import {
   fetchTodayStats, fetchTodayAppointments, fetchWeeklyStats,
+  fetchAlertCounts, fetchRecentActivity,
   calcAge, calcDelta, formatRevenue,
   type TodayStats, type DashboardAppointment, type WeeklyStat,
+  type AlertCounts, type RecentConsultation, type RecentPatient,
 } from '../services/dashboard';
 
 // ── Helpers visuels ────────────────────────────────────────────────────────────
 
-const alertBg:  Record<string, string> = { danger: 'var(--danger-50)',   warning: 'var(--warning-50)',  info: 'var(--sky-100)' };
-const alertBdr: Record<string, string> = { danger: 'var(--danger-100)',  warning: 'var(--warning-100)', info: 'var(--primary-100)' };
-const alertFg:  Record<string, string> = { danger: 'var(--danger-600)',  warning: 'var(--warning-600)', info: 'var(--primary-600)' };
-const alertBtn: Record<string, string> = { danger: 'var(--danger-700)',  warning: 'var(--warning-700)', info: 'var(--primary-700)' };
+const alertBg:  Record<string, string> = {
+  danger:  'var(--danger-50)',
+  warning: 'var(--warning-50)',
+  info:    'var(--sky-100)',
+  success: 'var(--success-50)',
+};
+const alertBdr: Record<string, string> = {
+  danger:  'var(--danger-100)',
+  warning: 'var(--warning-100)',
+  info:    'var(--primary-100)',
+  success: 'var(--success-100)',
+};
+const alertFg:  Record<string, string> = {
+  danger:  'var(--danger-600)',
+  warning: 'var(--warning-600)',
+  info:    'var(--primary-600)',
+  success: 'var(--success-600)',
+};
+const alertBtn: Record<string, string> = {
+  danger:  'var(--danger-700)',
+  warning: 'var(--warning-700)',
+  info:    'var(--primary-700)',
+  success: 'var(--success-700)',
+};
 
-// Skeleton bar pour l'état de chargement
+const TYPE_TONE: Record<string, 'primary' | 'teal' | 'info' | 'warning' | 'danger' | 'neutral'> = {
+  consultation:     'primary',
+  'follow-up':      'teal',
+  exam:             'neutral',
+  teleconsultation: 'info',
+  emergency:        'danger',
+};
+const TYPE_LABEL: Record<string, string> = {
+  consultation:     'Consultation',
+  'follow-up':      'Suivi',
+  exam:             'Examen',
+  teleconsultation: 'Téléconsult.',
+  emergency:        'Urgence',
+};
+
+type QuickAction = { icon: string; label: string; route: string; bg: string; fg: string };
+
+const ROLE_ACTIONS: Record<string, QuickAction[]> = {
+  admin: [
+    { icon: 'users',      label: 'Nouveau patient',  route: '/patients',    bg: 'var(--primary-50)',  fg: 'var(--primary-700)' },
+    { icon: 'file',       label: 'Nouvelle facture', route: '/billing',     bg: 'var(--success-50)',  fg: 'var(--success-700)' },
+    { icon: 'alert',      label: 'Urgences',         route: '/urgences',    bg: 'var(--danger-50)',   fg: 'var(--danger-700)'  },
+    { icon: 'chart-bar',  label: 'Analytique',       route: '/analytics',   bg: '#EDE9FE',            fg: '#6D28D9'            },
+    { icon: 'flask',      label: 'Laboratoire',      route: '/laboratoire', bg: 'var(--sky-100)',     fg: 'var(--sky-700)'     },
+    { icon: 'pill',       label: 'Pharmacie',        route: '/pharmacy',    bg: 'var(--teal-50)',     fg: 'var(--teal-700)'    },
+  ],
+  doctor: [
+    { icon: 'stethoscope', label: 'Consultations', route: '/consultations', bg: 'var(--primary-50)',  fg: 'var(--primary-700)' },
+    { icon: 'calendar',    label: 'Mon agenda',    route: '/agenda',        bg: 'var(--success-50)',  fg: 'var(--success-700)' },
+    { icon: 'users',       label: 'Mes patients',  route: '/patients',      bg: 'var(--teal-50)',     fg: 'var(--teal-700)'    },
+    { icon: 'video',       label: 'Téléconsult',   route: '/teleconsult',   bg: 'var(--sky-100)',     fg: 'var(--sky-700)'     },
+  ],
+};
+const DEFAULT_QUICK_ACTIONS: QuickAction[] = [
+  { icon: 'alert',    label: 'Urgences',    route: '/urgences',    bg: 'var(--danger-50)',  fg: 'var(--danger-700)'  },
+  { icon: 'users',    label: 'Patients',    route: '/patients',    bg: 'var(--primary-50)', fg: 'var(--primary-700)' },
+  { icon: 'flask',    label: 'Laboratoire', route: '/laboratoire', bg: 'var(--sky-100)',    fg: 'var(--sky-700)'     },
+  { icon: 'pill',     label: 'Pharmacie',   route: '/pharmacy',    bg: 'var(--teal-50)',    fg: 'var(--teal-700)'    },
+  { icon: 'file',     label: 'Facturation', route: '/billing',     bg: 'var(--success-50)', fg: 'var(--success-700)' },
+];
+
 const Skel = ({ w = '100%', h = 16, r = 6 }: { w?: number | string; h?: number; r?: number }) => (
   <div className="skeleton" style={{ width: w, height: h, borderRadius: r }} />
 );
 
-// ── Hook de données ────────────────────────────────────────────────────────────
+// ── Hooks de données ───────────────────────────────────────────────────────────
 
 interface DashboardData {
   stats:        TodayStats;
@@ -45,7 +107,7 @@ function useDashboard() {
       fetchTodayStats(),
       fetchTodayStats(yesterday),
       fetchTodayAppointments(),
-      fetchWeeklyStats(),
+      fetchWeeklyStats('7d'),
     ])
       .then(([stats, prevStats, appointments, weekly]) =>
         setData({ stats, prevStats, appointments, weekly })
@@ -57,15 +119,48 @@ function useDashboard() {
   return { data, loading, error };
 }
 
+interface DashboardExtra {
+  alertCounts:   AlertCounts | null;
+  consultations: RecentConsultation[];
+  patients:      RecentPatient[];
+}
+
+function useDashboardExtra() {
+  const [extra, setExtra] = useState<DashboardExtra>({ alertCounts: null, consultations: [], patients: [] });
+
+  useEffect(() => {
+    fetchAlertCounts()
+      .then(alertCounts => setExtra(prev => ({ ...prev, alertCounts })))
+      .catch(() => {});
+    fetchRecentActivity()
+      .then(({ consultations, patients }) => setExtra(prev => ({ ...prev, consultations, patients })))
+      .catch(() => {});
+  }, []);
+
+  return extra;
+}
+
 // ── Composant principal ────────────────────────────────────────────────────────
 
 export default function Dashboard() {
   const { user }   = useAuth();
   const navigate   = useNavigate();
   const currency   = useCurrencySymbol();
-  const [chartPeriod, setChartPeriod] = useState('w');
+  const [chartPeriod,  setChartPeriod]  = useState<'7d'|'30d'|'90d'>('7d');
+  const [chartStats,   setChartStats]   = useState<WeeklyStat[]>([]);
+  const [chartLoading, setChartLoading] = useState(false);
 
   const { data, loading, error } = useDashboard();
+  const extra = useDashboardExtra();
+
+  // Refetch chart data chaque fois que la période change
+  useEffect(() => {
+    setChartLoading(true);
+    fetchWeeklyStats(chartPeriod)
+      .then(setChartStats)
+      .catch(() => {})
+      .finally(() => setChartLoading(false));
+  }, [chartPeriod]);
 
   // ── KPIs dérivés ────────────────────────────────────────────────────────────
 
@@ -106,13 +201,11 @@ export default function Dashboard() {
     ];
   })();
 
-  // ── Performance équipe (dérivée des RDV) ────────────────────────────────────
+  // ── Performance équipe ──────────────────────────────────────────────────────
 
   const teamPerf = (() => {
     if (!data) return null;
     const appts = data.appointments;
-
-    // Compte par médecin
     const byDoctor = new Map<string, { name: string; spec: string; count: number }>();
     for (const a of appts) {
       if (a.status === 'cancelled') continue;
@@ -122,51 +215,91 @@ export default function Dashboard() {
       const prev = byDoctor.get(id);
       byDoctor.set(id, { name, spec, count: (prev?.count ?? 0) + 1 });
     }
-    const topDoctors = [...byDoctor.values()]
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 3);
-
-    const maxCount     = topDoctors[0]?.count || 1;
-    const totalUnique  = byDoctor.size;
-    const busyCount    = [...byDoctor.values()].filter(d => d.count > 0).length;
-    const occupPct     = totalUnique > 0 ? Math.round((busyCount / totalUnique) * 100) : 0;
-
+    const topDoctors = [...byDoctor.values()].sort((a, b) => b.count - a.count).slice(0, 3);
+    const maxCount    = topDoctors[0]?.count || 1;
+    const totalUnique = byDoctor.size;
+    const busyCount   = [...byDoctor.values()].filter(d => d.count > 0).length;
+    const occupPct    = totalUnique > 0 ? Math.round((busyCount / totalUnique) * 100) : 0;
     return { topDoctors, maxCount, busyCount, freeCount: Math.max(0, totalUnique - busyCount), occupPct };
   })();
 
   // ── Données graphique ────────────────────────────────────────────────────────
 
   const chartData = (() => {
-    if (!data?.weekly.length) return null;
-    const labels  = data.weekly.map(s => s.label.charAt(0).toUpperCase() + s.label.slice(1, 3));
-    const honored = data.weekly.map(s => s.honored);
-    const total   = data.weekly.map(s => s.total);
+    const src = chartStats.length ? chartStats : (data?.weekly ?? []);
+    if (!src.length) return null;
+    const labels       = src.map(s => {
+      // 30d : "18/06–24/06" → "18/06" ; 90d : "juin" → "Juin" ; 7d : "lun" → "Lu"
+      if (s.label.includes('–')) return s.label.split('–')[0];
+      return s.label.charAt(0).toUpperCase() + s.label.slice(1, 4);
+    });
+    const honored      = src.map(s => s.honored);
+    const total        = src.map(s => s.total);
     const totalHonored = honored.reduce((a, b) => a + b, 0);
     const totalAll     = total.reduce((a, b) => a + b, 0);
-    const rate = totalAll > 0 ? ((totalHonored / totalAll) * 100).toFixed(1) : '—';
+    const rate         = totalAll > 0 ? ((totalHonored / totalAll) * 100).toFixed(1) : '—';
     return { labels, honored, total, totalHonored, totalAll, rate };
   })();
 
-  // ── Alertes statiques (modules non encore connectés) ─────────────────────────
-  // Ces alertes seront remplacées par de vraies données quand les modules
-  // pharmacie, facturation et laboratoire seront connectés à l'API.
+  // ── Alertes dynamiques (données réelles) ────────────────────────────────────
 
-  const ALERTS = [
-    { tone: 'danger'  as const, icon: 'alert',  t: 'Stock pharmacie à surveiller',     d: 'Données disponibles après activation du module Pharmacie', action: 'Activer' },
-    { tone: 'warning' as const, icon: 'wallet', t: `Factures en attente`,               d: `Disponible après activation du module Facturation`,        action: 'Activer' },
-    { tone: 'info'    as const, icon: 'flask',  t: 'Résultats labo',                    d: 'Disponible après activation du module Laboratoire',        action: 'Activer' },
-  ];
+  const dynamicAlerts = useMemo(() => {
+    type AlertTone = 'danger' | 'warning' | 'info' | 'success';
+    const alerts: Array<{ tone: AlertTone; icon: string; t: string; d: string; action: string | null; route: string | null }> = [];
 
-  // Remplace les alertes statiques par une alerte de RDV annulés si pertinent
-  const dynamicAlerts = (() => {
-    if (!data) return ALERTS;
-    const cancelled = data.stats.cancelled;
-    if (cancelled === 0) return ALERTS.slice(1);
-    return [
-      { tone: 'danger' as const, icon: 'x-circle', t: `${cancelled} RDV annulé${cancelled > 1 ? 's' : ''} aujourd'hui`, d: 'Vérifier les créneaux libérés et recontacter les patients', action: 'Voir' },
-      ...ALERTS.slice(1),
-    ];
-  })();
+    if ((extra.alertCounts?.activeEmergencies ?? 0) > 0) {
+      const n = extra.alertCounts!.activeEmergencies;
+      alerts.push({
+        tone: 'danger', icon: 'siren',
+        t: `${n} urgence${n > 1 ? 's' : ''} active${n > 1 ? 's' : ''}`,
+        d: `Patient${n > 1 ? 's' : ''} en attente ou en cours de prise en charge`,
+        action: 'Voir les urgences', route: '/urgences',
+      });
+    }
+
+    if ((data?.stats.cancelled ?? 0) > 0) {
+      const n = data!.stats.cancelled;
+      alerts.push({
+        tone: 'warning', icon: 'x-circle',
+        t: `${n} RDV annulé${n > 1 ? 's' : ''} aujourd'hui`,
+        d: 'Créneaux libérés — envisager de recontacter les patients',
+        action: "Voir l'agenda", route: '/agenda',
+      });
+    }
+
+    if ((extra.alertCounts?.stockCritical ?? 0) > 0) {
+      const n = extra.alertCounts!.stockCritical;
+      alerts.push({
+        tone: 'warning', icon: 'pill',
+        t: `${n} médicament${n > 1 ? 's' : ''} en stock critique`,
+        d: 'Stock bas ou péremption proche — approvisionnement requis',
+        action: 'Voir la pharmacie', route: '/pharmacy',
+      });
+    }
+
+    if ((extra.alertCounts?.pendingInvoices ?? 0) > 0) {
+      const n = extra.alertCounts!.pendingInvoices;
+      alerts.push({
+        tone: 'info', icon: 'file',
+        t: `${n} facture${n > 1 ? 's' : ''} en attente`,
+        d: 'Brouillons à finaliser ou factures envoyées non réglées',
+        action: 'Voir la facturation', route: '/billing',
+      });
+    }
+
+    if (alerts.length === 0) {
+      alerts.push({
+        tone: 'success', icon: 'check-circle',
+        t: 'Tout est sous contrôle',
+        d: 'Aucune alerte active · Bonne journée !',
+        action: null, route: null,
+      });
+    }
+
+    return alerts;
+  }, [data, extra]);
+
+  const quickActions = ROLE_ACTIONS[user?.role ?? ''] ?? DEFAULT_QUICK_ACTIONS;
 
   // ── Rendu ─────────────────────────────────────────────────────────────────────
 
@@ -176,13 +309,29 @@ export default function Dashboard() {
 
       <div style={{ padding: '24px 32px 40px' }}>
 
-        {/* Erreur globale */}
         {error && (
           <div style={{ marginBottom: 20, padding: '14px 18px', borderRadius: 12, background: 'var(--danger-50)', border: '1px solid var(--danger-100)', color: 'var(--danger-700)', fontSize: 13.5, display: 'flex', gap: 10, alignItems: 'center' }}>
             <Icon name="alert" size={16} color="currentColor" />
             {error}
           </div>
         )}
+
+        {/* Accès rapides */}
+        <div style={{ marginBottom: 24 }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--neutral-500)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 10 }}>Accès rapides</div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {quickActions.map(a => (
+              <button
+                key={a.route}
+                onClick={() => navigate(a.route)}
+                style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px', borderRadius: 10, background: a.bg, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, color: a.fg }}
+              >
+                <Icon name={a.icon} size={15} color={a.fg} />
+                {a.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         {/* KPIs */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 24 }}>
@@ -199,21 +348,18 @@ export default function Dashboard() {
           <Card padding={24}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
               <div>
-                <h3 style={{ margin: '0 0 4px', fontSize: 16, fontWeight: 700 }}>Fréquentation hebdomadaire</h3>
-                <div style={{ fontSize: 12, color: 'var(--neutral-500)' }}>RDV honorés vs prévus · 7 derniers jours</div>
+                <h3 style={{ margin: '0 0 4px', fontSize: 16, fontWeight: 700 }}>Fréquentation</h3>
+                <div style={{ fontSize: 12, color: 'var(--neutral-500)' }}>
+                  RDV honorés vs prévus · {chartPeriod === '7d' ? '7 derniers jours' : chartPeriod === '30d' ? '30 derniers jours (par semaine)' : '3 derniers mois'}
+                </div>
               </div>
-              <Tabs variant="pills" tabs={[{ value: 'w', label: '7j' }, { value: 'm', label: '30j' }, { value: 'q', label: '90j' }]} value={chartPeriod} onChange={setChartPeriod}/>
+              <Tabs variant="pills" tabs={[{ value: '7d', label: '7j' }, { value: '30d', label: '30j' }, { value: '90d', label: '90j' }]} value={chartPeriod} onChange={(v) => setChartPeriod(v as '7d'|'30d'|'90d')}/>
             </div>
-
-            {loading || !chartData
+            {loading || chartLoading || !chartData
               ? <Skel h={220} r={8} />
               : (
                 <>
-                  <LineChart
-                    data={[chartData.honored, chartData.total]}
-                    labels={chartData.labels}
-                    height={220}
-                  />
+                  <LineChart data={[chartData.honored, chartData.total]} labels={chartData.labels} height={220} />
                   <div style={{ display: 'flex', gap: 24, marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--neutral-100)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
                       <span style={{ width: 10, height: 10, borderRadius: 2, background: 'var(--primary-500)' }}/>
@@ -237,8 +383,8 @@ export default function Dashboard() {
           <Card padding={20}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Alertes & actions</h3>
-              {!loading && data && data.stats.cancelled > 0 && (
-                <Badge tone="danger" size="sm">{data.stats.cancelled} annulé{data.stats.cancelled > 1 ? 's' : ''}</Badge>
+              {(extra.alertCounts?.activeEmergencies ?? 0) > 0 && (
+                <Badge tone="danger" size="sm">{extra.alertCounts!.activeEmergencies} urgence{extra.alertCounts!.activeEmergencies > 1 ? 's' : ''}</Badge>
               )}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -251,9 +397,14 @@ export default function Dashboard() {
                       <div style={{ fontSize: 12, color: 'var(--neutral-600)', lineHeight: 1.4 }}>{a.d}</div>
                     </div>
                   </div>
-                  <button style={{ marginTop: 10, width: '100%', textAlign: 'center', padding: '6px 0', background: 'white', borderRadius: 8, fontSize: 12, fontWeight: 600, color: alertBtn[a.tone], border: '1px solid var(--neutral-200)' }}>
-                    {a.action} →
-                  </button>
+                  {a.action && (
+                    <button
+                      onClick={() => a.route && navigate(a.route)}
+                      style={{ marginTop: 10, width: '100%', textAlign: 'center', padding: '6px 0', background: 'white', borderRadius: 8, fontSize: 12, fontWeight: 600, color: alertBtn[a.tone], border: '1px solid var(--neutral-200)', cursor: 'pointer' }}
+                    >
+                      {a.action} →
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -261,9 +412,8 @@ export default function Dashboard() {
         </div>
 
         {/* Table RDV + Performance équipe */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 16 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 16, marginBottom: 24 }}>
 
-          {/* Table RDV */}
           <Card padding={0}>
             <div style={{ padding: '20px 24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--neutral-100)' }}>
               <div>
@@ -272,12 +422,11 @@ export default function Dashboard() {
                   {loading ? '—' : `${data?.appointments.length ?? 0} rendez-vous`}
                 </div>
               </div>
-              <button onClick={() => navigate('/agenda')} style={{ fontSize: 12.5, color: 'var(--primary-700)', fontWeight: 600 }}>
+              <button onClick={() => navigate('/agenda')} style={{ fontSize: 12.5, color: 'var(--primary-700)', fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>
                 Voir l'agenda complet →
               </button>
             </div>
 
-            {/* En-tête colonnes */}
             <div style={{ display: 'grid', gridTemplateColumns: '60px 1.5fr 2fr 1.2fr 110px 36px', padding: '10px 24px', fontSize: 11, color: 'var(--neutral-500)', fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', borderBottom: '1px solid var(--neutral-100)' }}>
               <div>Heure</div><div>Patient</div><div>Motif & médecin</div><div>Type</div><div>Statut</div><div/>
             </div>
@@ -323,20 +472,22 @@ export default function Dashboard() {
                           </Badge>
                         </div>
                         <div><RdvStatus status={r.status} /></div>
-                        <button style={{ color: 'var(--neutral-400)' }}><Icon name="more-h" size={16} /></button>
+                        <button style={{ color: 'var(--neutral-400)', background: 'none', border: 'none', cursor: 'pointer' }}>
+                          <Icon name="more-h" size={16} />
+                        </button>
                       </div>
                     );
                   })
             }
           </Card>
 
-          {/* Performance équipe */}
           <Card padding={20}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Performance équipe</h3>
-              <button style={{ color: 'var(--neutral-400)' }}><Icon name="more-h" size={16} /></button>
+              <button style={{ color: 'var(--neutral-400)', background: 'none', border: 'none', cursor: 'pointer' }}>
+                <Icon name="more-h" size={16} />
+              </button>
             </div>
-
             {loading || !teamPerf
               ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -353,8 +504,8 @@ export default function Dashboard() {
                       centerValue={`${teamPerf.occupPct}%`}
                       centerLabel="Occupation"
                       data={[
-                        { value: teamPerf.occupPct,        color: 'var(--primary-700)' },
-                        { value: 100 - teamPerf.occupPct,  color: 'var(--neutral-100)' },
+                        { value: teamPerf.occupPct,       color: 'var(--primary-700)' },
+                        { value: 100 - teamPerf.occupPct, color: 'var(--neutral-100)' },
                       ]}
                     />
                     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -401,6 +552,78 @@ export default function Dashboard() {
               )
             }
           </Card>
+        </div>
+
+        {/* Activité récente */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+
+          <Card padding={0}>
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--neutral-100)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>Dernières consultations</h3>
+              <button onClick={() => navigate('/consultations')} style={{ fontSize: 12, color: 'var(--primary-700)', fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>Voir tout →</button>
+            </div>
+            {extra.consultations.length === 0
+              ? (
+                <div style={{ padding: 24, textAlign: 'center', color: 'var(--neutral-400)', fontSize: 13 }}>
+                  <Icon name="stethoscope" size={28} color="var(--neutral-300)" />
+                  <div style={{ marginTop: 8 }}>Aucune consultation récente</div>
+                </div>
+              )
+              : extra.consultations.map((c, i) => {
+                  const patName = `${c.patient.user.firstName} ${c.patient.user.lastName}`;
+                  const drName  = `Dr. ${c.doctor.user.lastName}`;
+                  const label   = new Date(c.date).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
+                  return (
+                    <div key={c._id} style={{ padding: '12px 20px', borderBottom: i < extra.consultations.length - 1 ? '1px solid var(--neutral-100)' : 'none', display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+                      <Avatar name={patName} size={32} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--neutral-900)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{patName}</div>
+                        <div style={{ fontSize: 11, color: 'var(--neutral-500)' }}>{drName} · {c.doctor.specialty}</div>
+                        {c.diagnosis && (
+                          <div style={{ fontSize: 11, color: 'var(--neutral-600)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.diagnosis}</div>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>
+                        <span style={{ fontSize: 11, color: 'var(--neutral-400)' }}>{label}</span>
+                        <Badge tone={TYPE_TONE[c.type] ?? 'neutral'} size="sm">{TYPE_LABEL[c.type] ?? c.type}</Badge>
+                      </div>
+                    </div>
+                  );
+                })
+            }
+          </Card>
+
+          <Card padding={0}>
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--neutral-100)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>Nouveaux patients</h3>
+              <button onClick={() => navigate('/patients')} style={{ fontSize: 12, color: 'var(--primary-700)', fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>Voir tout →</button>
+            </div>
+            {extra.patients.length === 0
+              ? (
+                <div style={{ padding: 24, textAlign: 'center', color: 'var(--neutral-400)', fontSize: 13 }}>
+                  <Icon name="users" size={28} color="var(--neutral-300)" />
+                  <div style={{ marginTop: 8 }}>Aucun nouveau patient récent</div>
+                </div>
+              )
+              : extra.patients.map((p, i) => {
+                  const name  = `${p.user.firstName} ${p.user.lastName}`;
+                  const since = new Date(p.createdAt).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+                  return (
+                    <div key={p._id} style={{ padding: '12px 20px', borderBottom: i < extra.patients.length - 1 ? '1px solid var(--neutral-100)' : 'none', display: 'flex', gap: 12, alignItems: 'center' }}>
+                      <Avatar name={name} size={32} />
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--neutral-900)' }}>{name}</div>
+                        <div style={{ fontSize: 11, color: 'var(--neutral-500)' }}>Inscrit le {since}</div>
+                      </div>
+                      <Badge tone={p.gender === 'female' ? 'teal' : p.gender === 'male' ? 'primary' : 'neutral'} size="sm">
+                        {p.gender === 'female' ? 'Femme' : p.gender === 'male' ? 'Homme' : '—'}
+                      </Badge>
+                    </div>
+                  );
+                })
+            }
+          </Card>
+
         </div>
       </div>
     </div>

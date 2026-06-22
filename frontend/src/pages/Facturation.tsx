@@ -15,6 +15,8 @@ import { getLabRequests, type LabRequest }      from '../services/laboratory';
 import { getPatientDispensings, type Dispensing } from '../services/pharmacy';
 import { adminGetAllPatients } from '../services/patients';
 import type { Patient } from '../types';
+import { exportCSV, csvFilename } from '../utils/csv';
+import { confirmAction } from '../lib/confirm';
 
 // ── Constantes ────────────────────────────────────────────────────────────────
 
@@ -736,6 +738,7 @@ export default function Facturation() {
   const [payInvoice,   setPayInvoice]   = useState<Invoice | null>(null);
   const [actionId,     setActionId]     = useState<string | null>(null);
   const [actionError,  setActionError]  = useState('');
+  const [exporting,    setExporting]    = useState(false);
 
   const isAdmin = user?.role === 'admin';
   const PAGE_SIZE = 20;
@@ -766,6 +769,40 @@ export default function Facturation() {
     }
   }, []);
 
+  const handleExportInvoices = async () => {
+    setExporting(true);
+    try {
+      const r = await getInvoices({
+        status: statusFilter === 'all' ? undefined : statusFilter,
+        search, dateFrom, dateTo, page: 1, limit: 999,
+      });
+      const STATUS_FR: Record<string, string> = { draft: 'Brouillon', sent: 'Envoyée', paid: 'Payée', cancelled: 'Annulée' };
+      const METHOD_FR: Record<string, string> = { cash: 'Espèces', card: 'Carte', mobile_money: 'Mobile Money', insurance: 'Assurance', bank_transfer: 'Virement' };
+      exportCSV(csvFilename('factures'), [
+        'N° Facture', 'Patient', 'Date création', 'Statut',
+        'Mode de paiement', 'Sous-total (FCFA)', 'Réduction (FCFA)', 'Total (FCFA)',
+        'Assureur', 'Couverture %', 'Date paiement',
+      ], r.invoices.map((inv: Invoice) => {
+        const p = inv.patient as any;
+        const patName = p?.user ? `${p.user.firstName} ${p.user.lastName}` : '';
+        return [
+          inv.invoiceNumber,
+          patName,
+          new Date(inv.createdAt).toLocaleDateString('fr-FR'),
+          STATUS_FR[inv.status] ?? inv.status,
+          inv.paymentMethod ? (METHOD_FR[inv.paymentMethod] ?? inv.paymentMethod) : '',
+          inv.subtotal ?? '',
+          inv.discount ?? 0,
+          inv.totalAmount,
+          inv.insuranceProvider ?? '',
+          inv.insuranceCoverage ?? '',
+          inv.paidAt ? new Date(inv.paidAt).toLocaleDateString('fr-FR') : '',
+        ];
+      }));
+    } catch { /* silent */ }
+    finally { setExporting(false); }
+  };
+
   const handleSaved = (inv: Invoice) => {
     setInvoices(prev => {
       const idx = prev.findIndex(i => i._id === inv._id);
@@ -776,7 +813,7 @@ export default function Facturation() {
   };
 
   const handleSend = async (inv: Invoice) => {
-    if (!window.confirm(`Envoyer la facture ${inv.invoiceNumber} au patient ?`)) return;
+    if (!await confirmAction({ title: `Envoyer la facture ${inv.invoiceNumber} ?`, text: 'Un email sera envoyé au patient.', confirmLabel: 'Envoyer', danger: false })) return;
     setActionId(inv._id); setActionError('');
     try { handleSaved((await sendInvoice(inv._id)).invoice); }
     catch (e: any) { setActionError(e?.response?.data?.message ?? 'Erreur.'); }
@@ -784,7 +821,7 @@ export default function Facturation() {
   };
 
   const handleCancel = async (inv: Invoice) => {
-    if (!window.confirm(`Annuler définitivement la facture ${inv.invoiceNumber} ?`)) return;
+    if (!await confirmAction({ title: `Annuler la facture ${inv.invoiceNumber} ?`, text: 'Cette action est irréversible.', confirmLabel: 'Annuler la facture', danger: true })) return;
     setActionId(inv._id); setActionError('');
     try { handleSaved((await cancelInvoice(inv._id)).invoice); }
     catch (e: any) { setActionError(e?.response?.data?.message ?? 'Erreur.'); }
@@ -807,7 +844,17 @@ export default function Facturation() {
           <div style={{ fontSize:22, fontWeight:900, letterSpacing:'-0.01em', color:'var(--neutral-900)' }}>Facturation</div>
           <div style={{ fontSize:13.5, color:'var(--neutral-500)', marginTop:2 }}>Gestion des factures patients</div>
         </div>
-        <Button variant="primary" size="md" iconLeft="plus" onClick={() => setShowNew(true)}>Nouvelle facture</Button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            onClick={handleExportInvoices}
+            disabled={exporting}
+            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, cursor: exporting ? 'default' : 'pointer', fontSize: 13, fontWeight: 600, border: '1.5px solid var(--neutral-200)', background: 'white', color: 'var(--neutral-600)', opacity: exporting ? 0.6 : 1 }}
+          >
+            <Icon name={exporting ? 'loader' : 'download'} size={13}/>
+            {exporting ? 'Export…' : 'Exporter CSV'}
+          </button>
+          <Button variant="primary" size="md" icon="plus" onClick={() => setShowNew(true)}>Nouvelle facture</Button>
+        </div>
       </div>
 
       {/* Stats */}

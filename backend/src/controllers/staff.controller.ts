@@ -83,7 +83,7 @@ export const createStaff = async (req: Request, res: Response, next: NextFunctio
 
 export const updateStaff = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const allowed = ['firstName', 'lastName', 'phone', 'roleRef'];
+    const allowed = ['firstName', 'lastName', 'phone', 'roleRef', 'position', 'driverLicense'];
     const update  = Object.fromEntries(Object.entries(req.body).filter(([k]) => allowed.includes(k)));
 
     if (req.body.roleId) update.roleRef = req.body.roleId;
@@ -110,6 +110,16 @@ export const deleteStaff = async (req: Request, res: Response, next: NextFunctio
     );
     if (!member) throw new AppError('Personnel introuvable.', 404);
     res.json({ message: 'Membre du personnel désactivé.' });
+  } catch (err) { next(err); }
+};
+
+// ── Admin : liste des chauffeurs ──────────────────────────────────────────────
+
+export const getDrivers = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const drivers = await User.find({ role: 'staff', position: { $in: ['Chauffeur','Ambulancier(ère)'] }, isActive: true })
+      .select('firstName lastName phone position driverLicense').sort({ firstName: 1 });
+    res.json({ drivers });
   } catch (err) { next(err); }
 };
 

@@ -18,10 +18,12 @@ import { getPatientDocuments, downloadDocumentFile } from '../services/patients'
 import { getConsultations, type Consultation } from '../services/consultations';
 import { getPatientLabHistory, type LabRequest as LabReqPortal } from '../services/laboratory';
 import { getPatientDispensings, type Dispensing as DispensingPortal } from '../services/pharmacy';
+import { getPatientImagingHistory, type ImagingRequest as ImagingReqPortal } from '../services/imaging';
 import { getPatientInvoices, downloadInvoicePdf, type Invoice as InvoicePortal } from '../services/billing';
+import { api } from '../services/api';
 import type { PatientDocument } from '../types';
 
-type Section = 'home' | 'booking' | 'appointments' | 'profile' | 'teleconsult' | 'documents' | 'consultations' | 'analyses' | 'traitements' | 'factures';
+type Section = 'home' | 'booking' | 'appointments' | 'profile' | 'teleconsult' | 'documents' | 'consultations' | 'analyses' | 'imagerie' | 'traitements' | 'factures';
 
 const HERO_PHOTO = 'https://images.unsplash.com/photo-1666214280557-f1b5022eb634?w=900&q=85';
 const DAY_MAP: Record<number, string> = { 0:'sunday',1:'monday',2:'tuesday',3:'wednesday',4:'thursday',5:'friday',6:'saturday' };
@@ -31,6 +33,15 @@ const STATUS_TONE:  Record<string, string> = { pending:'warning',    confirmed:'
 
 const JITSI_DOMAIN = (import.meta.env.VITE_JITSI_DOMAIN as string | undefined) ?? 'meet.jit.si';
 const jitsiUrl = (apptId: string) => `https://${JITSI_DOMAIN}/MediCare360-${apptId.slice(-8).toUpperCase()}`;
+
+async function openPatientJitsiRoom(apptId: string): Promise<void> {
+  try {
+    const r = await api.get(`/appointments/${apptId}/patient-jitsi-token`);
+    window.open(r.data.url as string, '_blank', 'noopener,noreferrer');
+  } catch {
+    window.open(jitsiUrl(apptId), '_blank', 'noopener,noreferrer');
+  }
+}
 
 function daysUntilLabel(dateStr: string): string {
   const diff = new Date(new Date(dateStr).setHours(0,0,0,0)).getTime()
@@ -57,6 +68,7 @@ const NAV: { id: Section; label: string; icon: string }[] = [
   { id: 'appointments',  label: 'Mes rendez-vous',     icon: 'calendar'    },
   { id: 'consultations', label: 'Mes consultations',   icon: 'stethoscope' },
   { id: 'analyses',      label: 'Mes analyses',        icon: 'flask'       },
+  { id: 'imagerie',      label: 'Mon imagerie',        icon: 'camera'      },
   { id: 'traitements',   label: 'Mes traitements',     icon: 'package'     },
   { id: 'factures',      label: 'Mes factures',        icon: 'file-text'   },
   { id: 'documents',     label: 'Mes documents',       icon: 'file'        },
@@ -117,9 +129,19 @@ function PatientSidebar({ active, onNavigate }: { active: Section; onNavigate: (
         })}
       </nav>
 
+      {/* Lien accueil */}
+      <a href="/" style={{
+        display: 'flex', alignItems: 'center', gap: 12, padding: '10px 12px', borderRadius: 10,
+        color: 'var(--neutral-600)', fontSize: 13.5, textDecoration: 'none',
+        marginBottom: 4, borderTop: '1px solid var(--neutral-100)', paddingTop: 10,
+      }}>
+        <Icon name="globe" size={18}/>
+        <span>Retour à l'accueil</span>
+      </a>
+
       {/* Carte utilisateur */}
       {user && (
-        <div style={{ marginTop: 8, padding: '12px', background: 'var(--neutral-50)', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ marginTop: 4, padding: '12px', background: 'var(--neutral-50)', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 10 }}>
           <Avatar name={name} size={34} status="online"/>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{user.firstName} {user.lastName.charAt(0)}.</div>
@@ -1441,11 +1463,75 @@ const CONSULT_TYPE_ICON: Record<string, string> = {
   emergency:        'alert',
 };
 
+function StarRating({ consultationId, onRated }: { consultationId: string; onRated: () => void }) {
+  const [hover,    setHover]    = useState(0);
+  const [score,    setScore]    = useState(0);
+  const [comment,  setComment]  = useState('');
+  const [saving,   setSaving]   = useState(false);
+  const [done,     setDone]     = useState(false);
+  const [err,      setErr]      = useState('');
+
+  const submit = async () => {
+    if (!score) { setErr('Choisissez une note.'); return; }
+    setSaving(true); setErr('');
+    try {
+      await api.post(`/consultations/${consultationId}/rate`, { score, comment: comment.trim() || undefined });
+      setDone(true);
+      onRated();
+    } catch (e: any) {
+      setErr(e?.response?.data?.message ?? 'Erreur lors de l\'envoi.');
+    } finally { setSaving(false); }
+  };
+
+  if (done) return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', background: '#f0fdf4', borderRadius: 10, fontSize: 13, color: '#15803d' }}>
+      ✅ Merci pour votre avis !
+    </div>
+  );
+
+  return (
+    <div style={{ padding: '14px 16px', background: '#fafaf9', borderRadius: 12, border: '1px solid var(--neutral-200)' }}>
+      <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--neutral-400)', letterSpacing: '0.06em', marginBottom: 10 }}>NOTER CETTE CONSULTATION</div>
+      <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+        {[1,2,3,4,5].map(s => (
+          <button key={s}
+            onMouseEnter={() => setHover(s)}
+            onMouseLeave={() => setHover(0)}
+            onClick={() => setScore(s)}
+            style={{ fontSize: 26, background: 'none', border: 'none', cursor: 'pointer', padding: '0 2px', color: s <= (hover || score) ? '#f59e0b' : 'var(--neutral-300)', transition: 'color 0.1s' }}
+          >★</button>
+        ))}
+        {score > 0 && (
+          <span style={{ fontSize: 12, color: 'var(--neutral-500)', alignSelf: 'center', marginLeft: 4 }}>
+            {['','Mauvais','Passable','Bien','Très bien','Excellent'][score]}
+          </span>
+        )}
+      </div>
+      <textarea
+        value={comment}
+        onChange={e => setComment(e.target.value)}
+        placeholder="Commentaire facultatif…"
+        rows={2}
+        style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid var(--neutral-200)', fontSize: 12.5, resize: 'none', fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }}
+      />
+      {err && <div style={{ fontSize: 12, color: 'var(--danger-600)', marginTop: 6 }}>{err}</div>}
+      <button
+        onClick={submit}
+        disabled={saving || !score}
+        style={{ marginTop: 10, padding: '8px 20px', background: score ? 'var(--primary-700)' : 'var(--neutral-200)', color: score ? 'white' : 'var(--neutral-400)', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: score ? 'pointer' : 'not-allowed' }}
+      >
+        {saving ? 'Envoi…' : 'Envoyer ma note'}
+      </button>
+    </div>
+  );
+}
+
 function ConsultationsSection() {
   const [consultations, setConsultations] = useState<Consultation[]>([]);
   const [loading,       setLoading]       = useState(true);
   const [selected,      setSelected]      = useState<Consultation | null>(null);
   const [period,        setPeriod]        = useState<'all' | 'month' | 'quarter'>('all');
+  const [rated,         setRated]         = useState<Set<string>>(new Set());
 
   useEffect(() => {
     setLoading(true);
@@ -1618,6 +1704,18 @@ function ConsultationsSection() {
                         Aucun détail clinique enregistré pour cette consultation.
                       </div>
                     )}
+
+                    {/* Rating */}
+                    {!rated.has(c._id) ? (
+                      <StarRating
+                        consultationId={c._id}
+                        onRated={() => setRated(prev => new Set([...prev, c._id]))}
+                      />
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', background: '#f0fdf4', borderRadius: 10, fontSize: 13, color: '#15803d' }}>
+                        ✅ Consultation notée — merci !
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1648,7 +1746,7 @@ function TeleconsultSection() {
   const past     = appointments.filter(a => ['completed', 'cancelled', 'no-show'].includes(a.status));
 
   const handleJoin = (appt: MyAppointment) => {
-    window.open(jitsiUrl(appt._id), '_blank', 'noopener,noreferrer');
+    openPatientJitsiRoom(appt._id);
   };
 
   return (
@@ -2015,6 +2113,138 @@ function FacturesSection() {
 
 // ── Mes traitements ──────────────────────────────────────────────────────────
 
+function ImagingSection() {
+  const { profile } = usePatientAuth();
+  const [requests, setRequests] = useState<ImagingReqPortal[]>([]);
+  const [loading,  setLoading]  = useState(true);
+  const [expanded, setExpanded] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!profile?._id) return;
+    getPatientImagingHistory(profile._id)
+      .then(r => setRequests(r))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, [profile?._id]);
+
+  const IMG_STATUS: Record<string, { label: string; bg: string; color: string }> = {
+    'requested':   { label: 'Reçue',     bg: 'var(--info-50)',    color: 'var(--info-700)'    },
+    'scheduled':   { label: 'Planifiée', bg: 'var(--warning-50)', color: 'var(--warning-700)' },
+    'in-progress': { label: 'En cours',  bg: 'var(--primary-50)', color: 'var(--primary-700)' },
+    'completed':   { label: 'Terminée',  bg: 'var(--success-50)', color: 'var(--success-700)' },
+    'cancelled':   { label: 'Annulée',   bg: 'var(--danger-50)',  color: 'var(--danger-700)'  },
+  };
+
+  function fmtD(iso?: string) {
+    if (!iso) return '—';
+    return new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
+  }
+
+  return (
+    <div style={{ padding: '28px 32px', maxWidth: 780 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
+        <div style={{ width: 44, height: 44, borderRadius: 12, background: 'var(--primary-50)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="camera" size={20} color="var(--primary-600)"/>
+        </div>
+        <div>
+          <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.02em' }}>Mon imagerie</div>
+          <div style={{ fontSize: 13, color: 'var(--neutral-500)' }}>Radios, scanners, IRM, échographies</div>
+        </div>
+      </div>
+
+      {loading ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {Array.from({ length: 3 }).map((_, i) => (
+            <div key={i} className="skeleton" style={{ height: 80, borderRadius: 14 }}/>
+          ))}
+        </div>
+      ) : requests.length === 0 ? (
+        <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--neutral-400)' }}>
+          <div style={{ fontSize: 40, marginBottom: 12 }}>🩻</div>
+          <p style={{ margin: 0, fontWeight: 600 }}>Aucun examen d'imagerie</p>
+          <p style={{ margin: '6px 0 0', fontSize: 13 }}>Vos examens radiologiques apparaîtront ici</p>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {requests.map(req => {
+            const st = IMG_STATUS[req.status] ?? { label: req.status, bg: 'var(--neutral-50)', color: 'var(--neutral-600)' };
+            const isExpanded = expanded === req._id;
+            const completedCount = req.exams.filter(e => e.status === 'completed').length;
+            return (
+              <div key={req._id} style={{ background: 'white', borderRadius: 16, border: '1px solid var(--neutral-100)', overflow: 'hidden', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
+                <button onClick={() => setExpanded(isExpanded ? null : req._id)} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 14, padding: '16px 20px', background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left' }}>
+                  <div style={{ width: 42, height: 42, borderRadius: 10, background: st.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <Icon name="camera" size={19} color={st.color}/>
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 13, fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--primary-700)' }}>{req.requestNumber}</span>
+                      <span style={{ fontSize: 12, fontWeight: 600, padding: '2px 8px', borderRadius: 6, background: st.bg, color: st.color }}>{st.label}</span>
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--neutral-500)', marginTop: 3 }}>
+                      {req.exams.length} examen{req.exams.length > 1 ? 's' : ''} · {completedCount} terminé{completedCount > 1 ? 's' : ''} · {fmtD(req.createdAt)}
+                    </div>
+                  </div>
+                  <Icon name={isExpanded ? 'chevron-up' : 'chevron-down'} size={16} color="var(--neutral-400)"/>
+                </button>
+
+                {isExpanded && (
+                  <div style={{ borderTop: '1px solid var(--neutral-100)', padding: '14px 20px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {req.clinicalInfo && (
+                      <div style={{ padding: '8px 12px', background: 'var(--neutral-50)', borderRadius: 8, fontSize: 12.5, color: 'var(--neutral-600)', fontStyle: 'italic' }}>
+                        📋 {req.clinicalInfo}
+                      </div>
+                    )}
+                    {req.exams.map(exam => (
+                      <div key={exam._id} style={{ border: '1px solid var(--neutral-200)', borderRadius: 10, overflow: 'hidden' }}>
+                        <div style={{ padding: '10px 14px', background: 'var(--neutral-50)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <div>
+                            <div style={{ fontSize: 13.5, fontWeight: 700 }}>{exam.examType.name}</div>
+                            {exam.examType.bodyPart && <div style={{ fontSize: 11.5, color: 'var(--neutral-500)', marginTop: 1 }}>{exam.examType.bodyPart}</div>}
+                          </div>
+                          <span style={{ fontSize: 11.5, fontWeight: 600, padding: '3px 8px', borderRadius: 6, background: exam.status === 'completed' ? 'var(--success-50)' : 'var(--neutral-100)', color: exam.status === 'completed' ? 'var(--success-700)' : 'var(--neutral-500)' }}>
+                            {exam.status === 'completed' ? '✓ Terminé' : 'En attente'}
+                          </span>
+                        </div>
+                        {exam.report ? (
+                          <div style={{ padding: '10px 14px', background: 'white' }}>
+                            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--teal-700)', marginBottom: 6 }}>📄 Compte-rendu</div>
+                            <p style={{ margin: '0 0 6px', fontSize: 13, color: 'var(--neutral-700)', lineHeight: 1.6 }}>{exam.report.text}</p>
+                            {exam.report.impression && (
+                              <div style={{ padding: '8px 10px', background: 'var(--teal-50)', borderRadius: 7, fontSize: 13, color: 'var(--teal-800)', fontStyle: 'italic' }}>
+                                <strong>Conclusion :</strong> {exam.report.impression}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div style={{ padding: '8px 14px', fontSize: 12, color: 'var(--neutral-400)', fontStyle: 'italic' }}>
+                            Compte-rendu en cours de rédaction…
+                          </div>
+                        )}
+                        {exam.images.length > 0 && (
+                          <div style={{ padding: '8px 14px', display: 'flex', gap: 6, flexWrap: 'wrap', borderTop: '1px solid var(--neutral-100)' }}>
+                            {exam.images.map((img, i) => (
+                              <a key={i} href={img.url} target="_blank" rel="noopener noreferrer">
+                                <div style={{ width: 60, height: 60, borderRadius: 8, background: 'var(--neutral-100)', overflow: 'hidden', border: '1px solid var(--neutral-200)' }}>
+                                  <img src={img.url} alt={img.filename} style={{ width: '100%', height: '100%', objectFit: 'cover' }} onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}/>
+                                </div>
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TraitementsSection() {
   const { profile } = usePatientAuth();
   const [dispensings, setDispensings] = useState<DispensingPortal[]>([]);
@@ -2107,6 +2337,7 @@ function PortalContent() {
           {section === 'appointments'  && <AppointmentsSection onBook={() => setSection('booking')}/>}
           {section === 'consultations' && <ConsultationsSection/>}
           {section === 'analyses'      && <AnalysesSection/>}
+          {section === 'imagerie'      && <ImagingSection/>}
           {section === 'traitements'   && <TraitementsSection/>}
           {section === 'factures'      && <FacturesSection/>}
           {section === 'documents'     && <DocumentsSection/>}

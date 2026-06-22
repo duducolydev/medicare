@@ -8,6 +8,7 @@ import { Doctor } from '../models/doctor.model';
 import { PatientDocument } from '../models/patient-document.model';
 import { Settings } from '../models/settings.model';
 import { AppError } from '../middlewares/error.middleware';
+import { DoctorRating } from '../models/doctor-rating.model';
 import { DOC_DIR } from '../middlewares/upload.middleware';
 import { generateConsultationPdf, generateOrdonnancePdf } from '../services/pdf.service';
 
@@ -279,5 +280,72 @@ export const getConsultations = async (req: Request, res: Response, next: NextFu
     ]);
 
     res.json({ consultations, total, page: Number(page), totalPages: Math.ceil(total / Number(limit)) });
+  } catch (err) { next(err); }
+};
+
+// ── Noter une consultation (patient uniquement) ───────────────────────────────
+// POST /consultations/:id/rate   { score: 1-5, comment? }
+
+export const rateConsultation = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (req.user!.role !== 'patient') throw new AppError('Seul un patient peut noter une consultation.', 403);
+
+    const { score, comment } = req.body;
+    if (!score || score < 1 || score > 5) throw new AppError('La note doit être entre 1 et 5.', 400);
+
+    const record = await MedicalRecord.findById(req.params.id).populate('doctor patient');
+    if (!record) throw new AppError('Consultation introuvable.', 404);
+
+    // Vérifier que c'est bien le patient de cette consultation
+    const pat = await Patient.findOne({ user: req.user!.id });
+    if (!pat || (record.patient as any)._id?.toString() !== (pat._id as any).toString()) {
+      throw new AppError('Accès refusé.', 403);
+    }
+
+    const existing = await DoctorRating.findOne({ consultation: req.params.id });
+    if (existing) throw new AppError('Vous avez déjà noté cette consultation.', 409);
+
+    const rating = await DoctorRating.create({
+      doctor:       record.doctor,
+      patient:      pat._id,
+      consultation: record._id,
+      score:        Number(score),
+      comment:      comment?.trim() || undefined,
+    });
+
+    res.status(201).json({ rating });
+  } catch (err) { next(err); }
+};
+
+// ── Notes d'un médecin ────────────────────────────────────────────────────────
+// GET /consultations/doctor/:doctorId/ratings
+
+export const getDoctorRatings = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { doctorId } = req.params;
+
+    const [ratings, stats] = await Promise.all([
+      DoctorRating.find({ doctor: doctorId })
+        .populate({ path: 'patient', populate: { path: 'user', select: 'firstName lastName' } })
+        .sort({ createdAt: -1 })
+        .limit(20)
+        .lean(),
+      DoctorRating.aggregate([
+        { $match: { doctor: new (require('mongoose').Types.ObjectId)(doctorId) } },
+        { $group: {
+          _id:   null,
+          avg:   { $avg: '$score' },
+          count: { $sum: 1 },
+          dist:  { $push: '$score' },
+        }},
+      ]),
+    ]);
+
+    const agg    = stats[0];
+    const avgScore = agg ? Math.round(agg.avg * 10) / 10 : null;
+    const dist: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    if (agg?.dist) { for (const s of agg.dist) dist[s] = (dist[s] ?? 0) + 1; }
+
+    res.json({ ratings, avgScore, count: agg?.count ?? 0, distribution: dist });
   } catch (err) { next(err); }
 };

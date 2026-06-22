@@ -182,6 +182,38 @@ export const resendDoctorEmail = async (req: Request, res: Response, next: NextF
   } catch (err) { next(err); }
 };
 
+// ── Upload photo (médecin connecté) ──────────────────────────────────────────
+
+export const uploadMyDoctorPhoto = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.file) throw new AppError('Aucun fichier reçu.', 400);
+    const photoPath = `/uploads/avatars/${req.file.filename}`;
+    const doctor = await Doctor.findOneAndUpdate(
+      { user: req.user!.id },
+      { photo: photoPath },
+      { new: true }
+    ).populate(DOCTOR_POPULATE as any);
+    if (!doctor) throw new AppError('Profil médecin introuvable.', 404);
+    res.json({ photo: photoPath, doctor });
+  } catch (err) { next(err); }
+};
+
+// ── Admin : upload photo pour un médecin ─────────────────────────────────────
+
+export const uploadDoctorPhoto = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.file) throw new AppError('Aucun fichier reçu.', 400);
+    const photoPath = `/uploads/avatars/${req.file.filename}`;
+    const doctor = await Doctor.findByIdAndUpdate(
+      req.params.id,
+      { photo: photoPath },
+      { new: true }
+    ).populate(DOCTOR_POPULATE as any);
+    if (!doctor) throw new AppError('Médecin introuvable.', 404);
+    res.json({ photo: photoPath, doctor });
+  } catch (err) { next(err); }
+};
+
 export const getDoctorAvailability = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const doctor = await Doctor.findById(req.params.id);

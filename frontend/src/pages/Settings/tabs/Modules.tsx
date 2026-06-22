@@ -117,8 +117,8 @@ export default function TabModules() {
         <div style={{ fontSize: 13.5, color: 'var(--neutral-600)' }}>
           <span style={{ fontWeight: 700, color: 'var(--primary-700)' }}>{activeCount}</span> modules actifs sur {Object.keys(modules).length}
         </div>
-        <Button variant="primary" size="sm" icon={saved ? 'check' : 'check'} loading={saving} onClick={save}
-          style={{ background: saved ? 'var(--success-600)' : undefined }}>
+        <Button variant="primary" size="sm" icon="check" loading={saving} onClick={save}
+          style={saved ? { background: 'var(--success-600)' } : undefined}>
           {saving ? 'Enregistrement…' : saved ? 'Enregistré !' : 'Enregistrer'}
         </Button>
       </div>

@@ -42,8 +42,11 @@ export interface User {
   avatar?: string;
   isActive: boolean;
   mustChangePassword?: boolean;
+  twoFactorEnabled?: boolean;
   lastLogin?: string;
   roleRef?: StaffRole;
+  position?: string;
+  driverLicense?: { number: string; category: string; expiryDate: string };
   createdAt?: string;
 }
 
@@ -185,13 +188,14 @@ export interface MedicalRecord {
 }
 
 export interface AuthContextType {
-  user: User | null;
-  token: string | null;
-  login:   (email: string, password: string) => Promise<string>;
-  logout:  () => void;
+  user:       User | null;
+  token:      string | null;
+  login:      (email: string, password: string) => Promise<{ role?: string; requiresTwoFactor?: boolean }>;
+  verify2FA:  (code: string) => Promise<string>;
+  logout:     () => Promise<void>;
   updateUser: (u: User) => void;
   isAuthenticated: boolean;
-  isLoading: boolean;
+  isLoading:  boolean;
   hasPermission: (module: string, action: RoleAction) => boolean;
 }
 
