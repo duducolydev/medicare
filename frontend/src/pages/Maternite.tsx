@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Badge, Button } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
+import { useDateFormatter } from '../context/SettingsContext';
 import {
   getStats, getPregnancies, createPregnancy, updatePregnancy,
   getDeliveries, createDelivery, updateDelivery,
@@ -36,15 +37,6 @@ const BLOOD_GROUPS = ['A+','A-','B+','B-','O+','O-','AB+','AB-'];
 
 function computeSA(ddr: string): number {
   return Math.floor((Date.now() - new Date(ddr).getTime()) / (7 * 86_400_000));
-}
-function fmtDate(d: string): string {
-  return new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
-}
-function fmtDateShort(d: string): string {
-  return new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
-}
-function fmtDatetime(d: string): string {
-  return new Date(d).toLocaleString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 function daysFromNow(d: string): number {
   return Math.round((new Date(d).getTime() - Date.now()) / 86_400_000);
@@ -315,6 +307,7 @@ function DeliveryModal({ initial, pregnancy, doctors, onClose, onSaved }: {
   const [apgar5, setApgar5]             = useState(String(initial?.apgar5 ?? ''));
   const [complications, setComplications] = useState(initial?.complications ?? '');
   const [notes, setNotes]               = useState(initial?.notes ?? '');
+  const [fee, setFee]                   = useState(String(initial?.fee ?? ''));
   const [loading, setLoading]           = useState(false);
   const [error, setError]               = useState('');
 
@@ -336,6 +329,7 @@ function DeliveryModal({ initial, pregnancy, doctors, onClose, onSaved }: {
         apgar5:      apgar5      ? Number(apgar5)      : undefined,
         complications: complications.trim() || undefined,
         notes:         notes.trim() || undefined,
+        fee:           Number(fee) || 0,
       };
       const saved = initial
         ? await updateDelivery(initial._id, payload)
@@ -433,6 +427,14 @@ function DeliveryModal({ initial, pregnancy, doctors, onClose, onSaved }: {
             <label style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--neutral-700)', display: 'block', marginBottom: 5 }}>Complications</label>
             <input value={complications} onChange={e => setComplications(e.target.value)} style={inp} placeholder="Hémorragie, déchirure, détresse fœtale…"/>
           </div>
+          {/* Honoraires — utilisés pour facturer l'accouchement une fois terminé */}
+          <div>
+            <label style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--neutral-700)', display: 'block', marginBottom: 5 }}>Honoraires</label>
+            <input type="number" value={fee} onChange={e => setFee(e.target.value)} style={inp} min={0} placeholder="Ex : 120000"/>
+            <div style={{ fontSize: 11, color: 'var(--neutral-400)', marginTop: 4 }}>
+              Montant facturé. Laisser vide ou à 0 si l'accouchement n'est pas facturé.
+            </div>
+          </div>
           <div>
             <label style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--neutral-700)', display: 'block', marginBottom: 5 }}>Notes</label>
             <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={2} style={{ ...inp, resize: 'vertical' }} placeholder="Observations, déroulement…"/>
@@ -458,6 +460,7 @@ function PregnancyCard({ preg, isAdmin, doctors, onUpdate, onDeliveryCreated }: 
   onUpdate: (p: Pregnancy) => void;
   onDeliveryCreated: (d: Delivery) => void;
 }) {
+  const { fmtDate, fmtDate: fmtDateShort } = useDateFormatter();
   const [expanded, setExpanded]     = useState(false);
   const [editModal, setEditModal]   = useState(false);
   const [delivModal, setDelivModal] = useState(false);
@@ -566,6 +569,7 @@ function PregnancyCard({ preg, isAdmin, doctors, onUpdate, onDeliveryCreated }: 
 function DeliveryCard({ delivery, isAdmin, doctors, onUpdate }: {
   delivery: Delivery; isAdmin: boolean; doctors: DocEntry[]; onUpdate: (d: Delivery) => void;
 }) {
+  const { fmtDateTime: fmtDatetime } = useDateFormatter();
   const [expanded, setExpanded]   = useState(false);
   const [editModal, setEditModal] = useState(false);
 

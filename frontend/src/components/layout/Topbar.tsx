@@ -18,6 +18,7 @@ interface TopbarProps {
 
 const NOTIF_ICON: Record<string, string> = {
   emergency_new:          '🚨',
+  admission_request:      '🛏️',
   lab_result:             '🧪',
   appointment_new:        '📅',
   appointment_cancelled:  '❌',
@@ -29,6 +30,7 @@ const NOTIF_ICON: Record<string, string> = {
   leave_requested:        '🗓️',
   leave_approved:         '✅',
   leave_rejected:         '🚫',
+  death_declared:         '✝️',
   info:                   'ℹ️',
 };
 

@@ -2,9 +2,24 @@ import { api } from './api';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-export type InvoiceStatus   = 'draft' | 'sent' | 'paid' | 'cancelled';
+/** `partial` : un ou plusieurs encaissements enregistrés, solde restant dû. */
+export type InvoiceStatus   = 'draft' | 'sent' | 'partial' | 'paid' | 'cancelled';
 export type PaymentMethod   = 'cash' | 'mobile_money' | 'insurance' | 'card' | 'autre';
-export type InvoiceLineType = 'consultation' | 'lab' | 'pharmacy' | 'other';
+export type InvoiceLineType =
+  | 'consultation' | 'lab' | 'pharmacy'
+  | 'hospitalisation' | 'bloc' | 'imagerie' | 'maternite'
+  | 'other';
+
+export const LINE_TYPE_LABEL: Record<InvoiceLineType, string> = {
+  consultation:    'Consultation',
+  lab:             'Analyse',
+  pharmacy:        'Pharmacie',
+  hospitalisation: 'Séjour',
+  bloc:            'Bloc opératoire',
+  imagerie:        'Imagerie',
+  maternite:       'Maternité',
+  other:           'Autre',
+};
 
 export interface InvoiceLine {
   description: string;
@@ -23,13 +38,19 @@ export interface Invoice {
     user: { firstName: string; lastName: string; email?: string; phone?: string };
     patientId?: string;
   };
-  consultation?: string;
-  labRequests:   string[];
-  dispensings:   string[];
+  consultation?:    string;
+  labRequests:      string[];
+  dispensings:      string[];
+  admissions?:      string[];
+  interventions?:   string[];
+  imagingRequests?: string[];
+  deliveries?:      string[];
   lines:         InvoiceLine[];
   subtotal:      number;
   discount:      number;
   totalAmount:   number;
+  /** Somme des encaissements actifs (module Caisse) */
+  amountPaid:    number;
   status:             InvoiceStatus;
   paymentMethod?:     PaymentMethod;
   paidAt?:            string;
@@ -37,6 +58,11 @@ export interface Invoice {
   notes?:             string;
   insuranceProvider?: string;
   insuranceCoverage?: number;
+  insurer?:           string;
+  insurerAmount?:     number;
+  /** Suivi du tiers payant : à réclamer, sur bordereau, réglée ou rejetée */
+  insuranceStatus?:   'pending' | 'claimed' | 'settled' | 'rejected';
+  claim?:             string;
   createdBy:          { _id: string; firstName: string; lastName: string; role: string };
   createdAt:     string;
 }
@@ -44,6 +70,7 @@ export interface Invoice {
 export interface InvoiceStats {
   draft:         number;
   sent:          number;
+  partial:       number;
   paid:          number;
   cancelled:     number;
   paidThisMonth: number;
@@ -51,9 +78,15 @@ export interface InvoiceStats {
 
 export interface CreateInvoicePayload {
   patientId:       string;
+  /** Organisme payeur du référentiel Assurances : active le calcul par grille */
+  insurerId?:      string;
   consultationId?: string;
   labRequestIds?:  string[];
   dispensingIds?:  string[];
+  admissionIds?:      string[];
+  interventionIds?:   string[];
+  imagingRequestIds?: string[];
+  deliveryIds?:       string[];
   extraLines?:     Partial<InvoiceLine>[];
   discount?:          number;
   notes?:             string;

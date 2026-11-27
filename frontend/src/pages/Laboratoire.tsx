@@ -1,8 +1,10 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { Badge, Avatar, Button, Card } from '../components/ui';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useLocation } from 'react-router-dom';
+import { Badge, Avatar, Button } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
+import { usePermissions } from '../hooks/usePermissions';
+import { useCurrencySymbol, useDateFormatter } from '../context/SettingsContext';
 import {
   getLabTests, getLabRequests, createLabRequest, updateLabRequestStatus,
   saveTestResults, cancelLabRequest,
@@ -88,23 +90,13 @@ const FLAG_COLOR: Record<string, string> = {
   POS: 'var(--danger-600)', NEG: 'var(--success-600)',
 };
 
-function fmtDate(d?: string | null) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
-}
-function fmtDatetime(d?: string | null) {
-  if (!d) return '—';
-  return new Date(d).toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
-}
-function fmtPrice(n: number) {
-  return new Intl.NumberFormat('fr-FR').format(n) + ' XOF';
-}
 
 // ── Carte demande (liste gauche) ──────────────────────────────────────────────
 
 function RequestCard({
   request, selected, onClick,
 }: { request: LabRequest; selected: boolean; onClick: () => void }) {
+  const { fmtDate } = useDateFormatter();
   const patName = `${request.patient.user.firstName} ${request.patient.user.lastName}`;
   const abnormCount = request.tests.filter(t => t.result?.isAbnormal).length;
 
@@ -166,10 +158,13 @@ function RequestDetail({
   onUpdate:       (r: LabRequest) => void;
   onEnterResults: () => void;
 }) {
+  const { fmtDateTime: fmtDatetime } = useDateFormatter();
   const { user } = useAuth();
+  const { canEdit } = usePermissions();
   const isAdmin  = user?.role === 'admin';
   const isStaff  = user?.role === 'staff';
-  const canUpdateStatus = isAdmin || isStaff || user?.role === 'doctor';
+  // Avancer une demande dépend du droit de modification sur le Laboratoire
+  const canUpdateStatus = canEdit('laboratoire');
   const canEnterResults = isAdmin || isStaff;
 
   const [actioning, setActioning] = useState(false);
@@ -282,17 +277,17 @@ function RequestDetail({
               </Button>
             )}
             {request.status === 'sample-collected' && canEnterResults && (
-              <Button variant="primary" size="sm" onClick={onEnterResults} iconLeft="edit">
+              <Button variant="primary" size="sm" onClick={onEnterResults} icon="edit">
                 Saisir résultats
               </Button>
             )}
             {request.status === 'in-progress' && canEnterResults && (
-              <Button variant="primary" size="sm" onClick={onEnterResults} iconLeft="edit">
+              <Button variant="primary" size="sm" onClick={onEnterResults} icon="edit">
                 Saisir résultats
               </Button>
             )}
             {request.status === 'in-progress' && completedCount === request.tests.length && canUpdateStatus && (
-              <Button variant="success" size="sm" onClick={() => handleStatusChange('completed')}>
+              <Button variant="primary" size="sm" onClick={() => handleStatusChange('completed')}>
                 Marquer terminée
               </Button>
             )}
@@ -382,7 +377,7 @@ function RequestDetail({
                       )}
                       {r.enteredBy && (
                         <div style={{ fontSize: 11, color: 'var(--neutral-400)' }}>
-                          Saisi par {r.enteredBy.firstName} {r.enteredBy.lastName} · {fmtDatetime(r.enteredAt)}
+                          Saisi par {r.enteredBy.firstName} {r.enteredBy.lastName} · {r.enteredAt ? fmtDatetime(r.enteredAt) : '—'}
                         </div>
                       )}
                     </div>
@@ -598,6 +593,8 @@ function NewRequestModal({
   onClose:   () => void;
   onCreated: (r: LabRequest) => void;
 }) {
+  const cur      = useCurrencySymbol();
+  const fmtPrice = (n: number) => new Intl.NumberFormat('fr-FR').format(n) + ' ' + cur;
   const [step,         setStep]         = useState(0);
   const [patientQuery, setPatientQuery] = useState(prefill?.patientName ?? '');
   const [patients,     setPatients]     = useState<Patient[]>([]);
@@ -921,6 +918,8 @@ function NewRequestModal({
 
 function CatalogueTab({ labTests, onRefresh }: { labTests: LabTest[]; onRefresh: () => void }) {
   const { user } = useAuth();
+  const cur      = useCurrencySymbol();
+  const fmtPrice = (n: number) => new Intl.NumberFormat('fr-FR').format(n) + ' ' + cur;
   const isAdmin  = user?.role === 'admin';
   const [search,  setSearch]  = useState('');
   const [catFilter, setCatFilter] = useState('');
@@ -969,7 +968,7 @@ function CatalogueTab({ labTests, onRefresh }: { labTests: LabTest[]; onRefresh:
           ))}
         </select>
         {isAdmin && (
-          <Button variant="primary" size="sm" onClick={openCreate} iconLeft="plus">Ajouter</Button>
+          <Button variant="primary" size="sm" onClick={openCreate} icon="plus">Ajouter</Button>
         )}
       </div>
 
@@ -1068,10 +1067,7 @@ function CatalogueTab({ labTests, onRefresh }: { labTests: LabTest[]; onRefresh:
 // ── Page principale ───────────────────────────────────────────────────────────
 
 export default function Laboratoire() {
-  const { user }    = useAuth();
   const location    = useLocation();
-  const navigate    = useNavigate();
-  const isAdmin     = user?.role === 'admin';
 
   const [view,         setView]         = useState<'requests' | 'catalogue'>('requests');
   const [requests,     setRequests]     = useState<LabRequest[]>([]);
@@ -1185,7 +1181,7 @@ export default function Laboratoire() {
                 </button>
               ))}
             </div>
-            <Button variant="primary" size="md" onClick={() => { setPrefill(undefined); setShowCreate(true); }} iconLeft="plus">
+            <Button variant="primary" size="md" onClick={() => { setPrefill(undefined); setShowCreate(true); }} icon="plus">
               Nouvelle demande
             </Button>
           </div>
@@ -1275,7 +1271,7 @@ export default function Laboratoire() {
                 </div>
                 <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--neutral-700)', marginBottom: 6 }}>Sélectionner une demande</div>
                 <div style={{ fontSize: 13, color: 'var(--neutral-400)', marginBottom: 20 }}>Cliquez sur une demande pour voir le détail et saisir les résultats.</div>
-                <Button variant="primary" size="md" onClick={() => { setPrefill(undefined); setShowCreate(true); }} iconLeft="plus">
+                <Button variant="primary" size="md" onClick={() => { setPrefill(undefined); setShowCreate(true); }} icon="plus">
                   Nouvelle demande
                 </Button>
               </div>

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Badge, Button } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
+import { useDateFormatter, useCurrencySymbol } from '../context/SettingsContext';
 import {
   getEquipments, createEquipment, updateEquipment, addMaintenance, deleteEquipment, getStats,
   type Equipment, type EquipmentStatus, type EquipmentCategory, type MaintenanceType, type EquipmentStats,
@@ -44,9 +45,6 @@ const MAINT_LABEL: Record<MaintenanceType, string> = {
   calibration: 'Étalonnage',
 };
 
-function fmtShort(d: string | Date): string {
-  return new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
-}
 function daysUntil(d: string): number {
   return Math.ceil((new Date(d).getTime() - Date.now()) / 86400000);
 }
@@ -76,6 +74,7 @@ function EquipmentModal({
   onClose:  () => void;
   onSaved:  (e: Equipment) => void;
 }) {
+  const cur = useCurrencySymbol();
   const [name, setName]         = useState(initial?.name ?? '');
   const [category, setCategory] = useState<EquipmentCategory>(initial?.category ?? 'diagnostic');
   const [status, setStatus]     = useState<EquipmentStatus>(initial?.status ?? 'operational');
@@ -150,7 +149,7 @@ function EquipmentModal({
               <input value={serial} onChange={e => setSerial(e.target.value)} style={inp}/>
             </div>
             <div>
-              <label style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--neutral-700)', display: 'block', marginBottom: 4 }}>Prix d'achat (FCFA)</label>
+              <label style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--neutral-700)', display: 'block', marginBottom: 4 }}>Prix d'achat ({cur})</label>
               <input type="number" value={purchasePrice} onChange={e => setPurchasePrice(e.target.value)} style={inp} min={0}/>
             </div>
             <div>
@@ -184,6 +183,7 @@ function EquipmentModal({
 // ── Modale Maintenance ────────────────────────────────────────────────────────
 
 function MaintenanceModal({ eq, onClose, onSaved }: { eq: Equipment; onClose: () => void; onSaved: (e: Equipment) => void }) {
+  const cur = useCurrencySymbol();
   const [type, setType]           = useState<MaintenanceType>('preventive');
   const [description, setDescription] = useState('');
   const [cost, setCost]           = useState('');
@@ -230,7 +230,7 @@ function MaintenanceModal({ eq, onClose, onSaved }: { eq: Equipment; onClose: ()
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <div>
-              <label style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--neutral-700)', display: 'block', marginBottom: 4 }}>Coût (FCFA)</label>
+              <label style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--neutral-700)', display: 'block', marginBottom: 4 }}>Coût ({cur})</label>
               <input type="number" value={cost} onChange={e => setCost(e.target.value)} style={inp} min={0}/>
             </div>
             <div>
@@ -256,6 +256,8 @@ function MaintenanceModal({ eq, onClose, onSaved }: { eq: Equipment; onClose: ()
 // ── Carte équipement ──────────────────────────────────────────────────────────
 
 function EquipmentCard({ eq, isAdmin, onUpdate, onDelete }: { eq: Equipment; isAdmin: boolean; onUpdate: (e: Equipment) => void; onDelete: (id: string) => void }) {
+  const { fmtDate: fmtShort } = useDateFormatter();
+  const cur = useCurrencySymbol();
   const [expanded, setExpanded]   = useState(false);
   const [editModal, setEditModal] = useState(false);
   const [maintModal, setMaintModal] = useState(false);
@@ -294,7 +296,7 @@ function EquipmentCard({ eq, isAdmin, onUpdate, onDelete }: { eq: Equipment; isA
             {[
               { label: 'N° de série', value: eq.serialNumber || '—' },
               { label: 'Date d\'achat', value: eq.purchaseDate ? fmtShort(eq.purchaseDate) : '—' },
-              { label: 'Prix d\'achat', value: eq.purchasePrice ? `${eq.purchasePrice.toLocaleString('fr-FR')} FCFA` : '—' },
+              { label: 'Prix d\'achat', value: eq.purchasePrice ? `${eq.purchasePrice.toLocaleString('fr-FR')} ${cur}` : '—' },
               { label: 'Garantie', value: eq.warrantyExpiry ? `${fmtShort(eq.warrantyExpiry)}${warrantyExpired ? ' (expirée)' : ''}` : '—' },
               { label: 'Dernière maintenance', value: eq.lastMaintenanceAt ? fmtShort(eq.lastMaintenanceAt) : 'Jamais' },
               { label: 'Prochaine maintenance', value: eq.nextMaintenanceAt ? fmtShort(eq.nextMaintenanceAt) : '—' },
@@ -328,7 +330,7 @@ function EquipmentCard({ eq, isAdmin, onUpdate, onDelete }: { eq: Equipment; isA
                         {m.provider && <><span style={{ fontSize: 11.5, color: 'var(--neutral-400)' }}>·</span><span style={{ fontSize: 11.5, color: 'var(--neutral-500)' }}>{m.provider}</span></>}
                       </div>
                       <p style={{ margin: 0, fontSize: 12.5, color: 'var(--neutral-700)' }}>{m.description}</p>
-                      {m.cost && <div style={{ fontSize: 11.5, color: 'var(--neutral-400)', marginTop: 2 }}>Coût : {m.cost.toLocaleString('fr-FR')} FCFA</div>}
+                      {m.cost && <div style={{ fontSize: 11.5, color: 'var(--neutral-400)', marginTop: 2 }}>Coût : {m.cost.toLocaleString('fr-FR')} {cur}</div>}
                     </div>
                   </div>
                 ))}

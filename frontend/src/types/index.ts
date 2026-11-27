@@ -59,12 +59,19 @@ export interface Patient {
   bloodGroup?: BloodGroup;
   allergies: string[];
   chronicConditions: string[];
-  insurance: { provider: string; memberId: string; coverage: number; expiryDate?: string };
+  /** `insurer` renvoie au referentiel Assurances ; `provider` garde le nom affiche. */
+  insurance: { provider: string; memberId: string; coverage: number; expiryDate?: string; insurer?: string };
   address: { street?: string; city: string; region?: string; country: string };
   emergencyContact: { name: string; phone: string; relationship: string };
   isVip: boolean;
   doctors?: DoctorRef[];
   notes?: string;
+  /** Présent uniquement si le patient est enregistré comme décédé. */
+  deceased?: {
+    date:   string;
+    cause?: string;
+    source?: 'urgences' | 'hospitalisation' | 'morgue' | 'manuel';
+  };
   createdAt?: string;
 }
 

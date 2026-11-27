@@ -37,7 +37,8 @@ export interface Admission {
   doctor:          AdmissionDoctor;
   department:      AdmissionDepartment;
   room?:           string;
-  roomRef?:        string;
+  /** Peuplé par l'API : objet chambre (dailyRate sert à la facturation du séjour) */
+  roomRef?:        string | { _id: string; number: string; floor?: string; type: string; status: string; dailyRate?: number };
   bedNumber?:      string;
   admissionDate:   string;
   dischargeDate?:  string;

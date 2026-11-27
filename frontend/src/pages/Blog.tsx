@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Icon, Button, Logo } from '../components/ui';
-import { useSettings } from '../context/SettingsContext';
+import { useSettings, useDateFormatter } from '../context/SettingsContext';
 import { useAuth } from '../context/AuthContext';
 import { LandingBlogPost, fetchBlogPosts } from '../services/landing';
 
@@ -20,6 +20,7 @@ function categoryStyle(cat: string) {
 
 export default function Blog() {
   const navigate  = useNavigate();
+  const { fmtDate } = useDateFormatter();
   const { settings } = useSettings();
 
   const [posts, setPosts]           = useState<LandingBlogPost[]>([]);
@@ -246,7 +247,7 @@ export default function Blog() {
                         </div>
                         {post.publishedAt && (
                           <span style={{ fontSize: 12, color: 'var(--neutral-400)' }}>
-                            {new Date(post.publishedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}
+                            {fmtDate(post.publishedAt)}
                           </span>
                         )}
                       </div>

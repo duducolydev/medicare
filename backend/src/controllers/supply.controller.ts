@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { sendError } from '../middlewares/error.middleware';
 import { SupplyItem }     from '../models/supply-item.model';
 import { SupplyMovement } from '../models/supply-movement.model';
 import { PurchaseOrder }  from '../models/purchase-order.model';
@@ -24,7 +25,7 @@ export const getSupplyItems = async (req: Request, res: Response) => {
 
     if (lowStock === 'true') result = result.filter(i => i.stockStatus !== 'ok');
     res.json({ items: result });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const createSupplyItem = async (req: Request, res: Response) => {
@@ -33,7 +34,7 @@ export const createSupplyItem = async (req: Request, res: Response) => {
     res.status(201).json({ item });
   } catch (e: any) {
     if (e.code === 11000) return res.status(409).json({ message: 'Cet article existe déjà.' });
-    res.status(500).json({ message: 'Erreur serveur' });
+    sendError(req, res, e);
   }
 };
 
@@ -44,7 +45,7 @@ export const updateSupplyItem = async (req: Request, res: Response) => {
     const item = await SupplyItem.findByIdAndUpdate(req.params.id, body, { new: true, runValidators: true });
     if (!item) return res.status(404).json({ message: 'Article introuvable' });
     res.json({ item });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const deleteSupplyItem = async (req: Request, res: Response) => {
@@ -52,12 +53,12 @@ export const deleteSupplyItem = async (req: Request, res: Response) => {
     const item = await SupplyItem.findByIdAndUpdate(req.params.id, { isActive: false }, { new: true });
     if (!item) return res.status(404).json({ message: 'Article introuvable' });
     res.json({ item });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const permanentDeleteSupplyItem = async (req: Request, res: Response) => {
   try {
-    const count = await PurchaseOrder.countDocuments({ 'items.item': req.params.id });
+    const count = await PurchaseOrder.countDocuments({ 'items.item': req.params.id, 'items.itemKind': { $ne: 'drug' } });
     if (count > 0) {
       return res.status(409).json({
         message: `Impossible de supprimer : cet article est référencé dans ${count} commande${count > 1 ? 's' : ''}. Désactivez-le plutôt.`,
@@ -67,7 +68,7 @@ export const permanentDeleteSupplyItem = async (req: Request, res: Response) => 
     const item = await SupplyItem.findByIdAndDelete(req.params.id);
     if (!item) return res.status(404).json({ message: 'Article introuvable' });
     res.json({ message: 'Article supprimé définitivement.' });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 // ── Mouvements / Ajustement manuel ────────────────────────────────────────────
@@ -93,7 +94,7 @@ export const adjustStock = async (req: Request, res: Response) => {
     });
 
     res.status(201).json({ item, movement });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const getMovements = async (req: Request, res: Response) => {
@@ -117,7 +118,7 @@ export const getMovements = async (req: Request, res: Response) => {
       .limit(+limit);
 
     res.json({ movements, total, page: +page, totalPages: Math.ceil(total / +limit) });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 // ── Alertes ───────────────────────────────────────────────────────────────────
@@ -130,5 +131,5 @@ export const getAlerts = async (req: Request, res: Response) => {
       .map(i => ({ ...i.toObject(), stockStatus: i.currentStock === 0 ? 'out' : 'low' }));
 
     res.json({ lowStock, alertCount: lowStock.length });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };

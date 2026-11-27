@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Badge, Avatar, Button, Card } from '../components/ui';
+import { Badge, Avatar, Card } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -11,6 +11,7 @@ import {
 import { getPatientDocuments, downloadDocumentFile } from '../services/patients';
 import type { PatientDocument } from '../types';
 import { exportCSV, csvFilename } from '../utils/csv';
+import { useDateFormatter } from '../context/SettingsContext';
 
 // ── Constantes d'affichage ────────────────────────────────────────────────────
 
@@ -50,14 +51,6 @@ function calcAge(dob?: string): number {
   return Math.floor(diff / (1000 * 60 * 60 * 24 * 365.25));
 }
 
-function fmtDate(d: string | Date): string {
-  return new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
-}
-
-function fmtTime(d: string | Date): string {
-  return new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-}
-
 // ── Chip constante vitale ─────────────────────────────────────────────────────
 
 function VitalChip({ label, value, unit }: { label: string; value: string | number; unit: string }) {
@@ -82,6 +75,7 @@ function ConsultationCard({
   onSelect:     () => void;
   patientView?: boolean;
 }) {
+  const { fmtDate } = useDateFormatter();
   const pat     = consultation.patient;
   const doc     = consultation.doctor;
   const patName = pat?.user ? `${pat.user.firstName} ${pat.user.lastName}` : 'Patient inconnu';
@@ -190,6 +184,7 @@ function ConsultationDetail({
   consultation: Consultation;
   onClose:      () => void;
 }) {
+  const { fmtDate } = useDateFormatter();
   const pat      = consultation.patient;
   const doc      = consultation.doctor;
   const age      = calcAge(pat.dateOfBirth);
@@ -533,6 +528,7 @@ const TYPES_ALL = [
 export default function Consultations() {
   const { user } = useAuth();
   const isPatient = user?.role === 'patient';
+  const { fmtDate } = useDateFormatter();
 
   const [consultations, setConsultations] = useState<Consultation[]>([]);
   const [total,         setTotal]         = useState(0);
@@ -604,14 +600,14 @@ export default function Consultations() {
       const pat = c.patient?.user ? `${c.patient.user.firstName} ${c.patient.user.lastName}` : 'Inconnu';
       const dr  = c.doctor?.user  ? `Dr. ${c.doctor.user.firstName} ${c.doctor.user.lastName}` : 'Inconnu';
       return [
-        new Date(c.date).toLocaleDateString('fr-FR'),
+        fmtDate(c.date),
         pat, dr,
         TYPE_FR[c.type] ?? c.type,
         c.chiefComplaint ?? (c.appointment as any)?.motif ?? '',
         c.diagnosis ?? '',
         c.treatment ?? '',
         c.prescriptions?.length ?? 0,
-        c.followUpDate ? new Date(c.followUpDate).toLocaleDateString('fr-FR') : '',
+        c.followUpDate ? fmtDate(c.followUpDate) : '',
       ];
     }));
   };

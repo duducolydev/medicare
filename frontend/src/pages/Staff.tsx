@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../services/api';
 import {
   adminGetAllDoctors, adminCreateDoctor, adminUpdateDoctor,
@@ -9,6 +9,7 @@ import {
 } from '../services/staff';
 import { Doctor, User, StaffRole, Department } from '../types';
 import { usePermissions } from '../hooks/usePermissions';
+import { useCurrencySymbol } from '../context/SettingsContext';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -155,6 +156,7 @@ const CreateDoctorModal: React.FC<{
   onSave: () => void;
   initial?: Doctor | null;
 }> = ({ departments, onClose, onSave, initial }) => {
+  const cur = useCurrencySymbol();
   const [step, setStep] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -166,7 +168,7 @@ const CreateDoctorModal: React.FC<{
     email:              initial?.user.email      ?? '',
     phone:              initial?.user.phone      ?? '',
     specialty:          initial?.specialty        ?? '',
-    department:         (initial?.department as any)?._id ?? (initial?.department as string) ?? '',
+    department:         (initial?.department as any)?._id ?? (initial?.department as unknown as string) ?? '',
     licenseNumber:      initial?.licenseNumber    ?? '',
     consultationFee:    initial?.consultationFee?.toString()    ?? '',
     teleconsultationFee:initial?.teleconsultationFee?.toString() ?? '',
@@ -246,10 +248,10 @@ const CreateDoctorModal: React.FC<{
             <input style={input} value={form.licenseNumber} onChange={e => set('licenseNumber', e.target.value)} placeholder="MED-SN-2024-0001" />
           </Field>
           <div style={grid2}>
-            <Field label="Tarif consultation (FCFA)" required>
+            <Field label={`Tarif consultation (${cur})`} required>
               <input style={input} type="number" value={form.consultationFee} onChange={e => set('consultationFee', e.target.value)} placeholder="15000" />
             </Field>
-            <Field label="Tarif téléconsult. (FCFA)">
+            <Field label={`Tarif téléconsult. (${cur})`}>
               <input style={input} type="number" value={form.teleconsultationFee} onChange={e => set('teleconsultationFee', e.target.value)} placeholder="10000" />
             </Field>
           </div>
@@ -506,6 +508,7 @@ type Tab = 'all' | 'doctors' | 'staff';
 
 const Staff: React.FC = () => {
   const { isAdmin } = usePermissions();
+  const cur = useCurrencySymbol();
   const canManage = isAdmin;
 
   const [tab, setTab] = useState<Tab>('all');
@@ -728,7 +731,7 @@ const Staff: React.FC = () => {
                               {typeof d.department === 'object' ? d.department.name : '—'}
                             </td>
                             <td style={{ padding: '12px 16px', fontSize: 13, fontWeight: 600, color: 'var(--neutral-900)', whiteSpace: 'nowrap' }}>
-                              {d.consultationFee?.toLocaleString('fr-FR')} FCFA
+                              {d.consultationFee?.toLocaleString('fr-FR')} {cur}
                             </td>
                             <td style={{ padding: '12px 16px' }}>
                               <StatusBadge active={d.user.isActive} />

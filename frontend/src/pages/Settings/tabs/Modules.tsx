@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useSettings, AppModules } from '../../../context/SettingsContext';
 import { api } from '../../../services/api';
 import Toggle from '../../../components/ui/Toggle';
@@ -12,6 +12,12 @@ interface ModuleDef {
   desc: string;
   icon: string;
   required?: boolean;
+  /**
+   * Fonction assurée par un autre module, sans écran propre : elle suit l'état
+   * de ce module et n'est pas basculable ici. Évite une bascule sans effet.
+   */
+  includedIn?: keyof AppModules;
+  includedInLabel?: string;
 }
 
 const GROUPS: { label: string; color: string; modules: ModuleDef[] }[] = [
@@ -29,6 +35,7 @@ const GROUPS: { label: string; color: string; modules: ModuleDef[] }[] = [
   {
     label: 'Hospitalisation', color: '#7C3AED',
     modules: [
+      { key: 'admissions',      label: 'Bureau des entrées', desc: "Dossiers d'admission, formalités et acomptes", icon: 'file-text'  },
       { key: 'hospitalisation', label: 'Hospitalisation',   desc: 'Gestion des lits, admissions et sorties',    icon: 'building'    },
       { key: 'soinsInfirmiers', label: 'Soins infirmiers',  desc: 'Feuilles de soins et transmissions',          icon: 'heart'       },
       { key: 'bloc',            label: 'Bloc opératoire',   desc: 'Planning des blocs et comptes-rendus',        icon: 'shield'      },
@@ -47,8 +54,8 @@ const GROUPS: { label: string; color: string; modules: ModuleDef[] }[] = [
     label: 'Administratif & Financier', color: '#D97706',
     modules: [
       { key: 'facturation',      label: 'Facturation',            desc: 'Factures, devis et avoirs',                   icon: 'file'    },
-      { key: 'paiements',        label: 'Paiements',              desc: 'Cash, mobile money, carte bancaire',          icon: 'wallet'  },
-      { key: 'assurances',       label: 'Assurances & Mutuelles', desc: 'Tiers payant, remboursements, rejets',        icon: 'shield'  },
+      { key: 'paiements',        label: 'Caisse & Paiements',     desc: 'Encaissements, reçus, sessions de caisse et impayés', icon: 'wallet' },
+      { key: 'assurances',       label: 'Assurances & Mutuelles', desc: 'Conventions, tiers payant et bordereaux de remboursement', icon: 'shield' },
       { key: 'comptabilite',     label: 'Comptabilité',           desc: 'Journal, bilan et exports comptables',        icon: 'chart-bar'},
       { key: 'approvisionnement',label: 'Approvisionnement',      desc: 'Commandes fournisseurs et inventaire',        icon: 'box'     },
     ],
@@ -65,7 +72,7 @@ const GROUPS: { label: string; color: string; modules: ModuleDef[] }[] = [
     label: 'Analytique & Qualité', color: '#0891B2',
     modules: [
       { key: 'analytique', label: 'Analytique',         desc: 'KPIs et tableaux de bord temps réel',      icon: 'chart-bar' },
-      { key: 'rapports',   label: 'Rapports & Stats',   desc: 'Rapports d\'activité et épidémiologie',    icon: 'file'      },
+      { key: 'rapports',   label: 'Rapports',           desc: "États d'activité par période, archivés et exportables", icon: 'file-text' },
       { key: 'qualite',    label: 'Qualité & Incidents', desc: 'Signalements et protocoles de qualité',   icon: 'shield'    },
     ],
   },
@@ -109,13 +116,16 @@ export default function TabModules() {
     } finally { setSaving(false); }
   };
 
-  const activeCount = Object.values(modules).filter(Boolean).length;
+  // Les fonctions rattachées à un autre module ne sont pas comptées à part :
+  // leur bascule n'existe pas.
+  const ownModules = GROUPS.flatMap(g => g.modules).filter(m => !m.includedIn);
+  const activeCount = ownModules.filter(m => modules[m.key]).length;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div style={{ fontSize: 13.5, color: 'var(--neutral-600)' }}>
-          <span style={{ fontWeight: 700, color: 'var(--primary-700)' }}>{activeCount}</span> modules actifs sur {Object.keys(modules).length}
+          <span style={{ fontWeight: 700, color: 'var(--primary-700)' }}>{activeCount}</span> modules actifs sur {ownModules.length}
         </div>
         <Button variant="primary" size="sm" icon="check" loading={saving} onClick={save}
           style={saved ? { background: 'var(--success-600)' } : undefined}>
@@ -131,7 +141,8 @@ export default function TabModules() {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
             {g.modules.map(m => {
-              const active = modules[m.key];
+              const locked = !!m.required || !!m.includedIn;
+              const active = m.includedIn ? modules[m.includedIn] : modules[m.key];
               return (
                 <div key={m.key} style={{
                   display: 'flex', alignItems: 'center', gap: 14,
@@ -147,10 +158,15 @@ export default function TabModules() {
                     <div style={{ fontSize: 13.5, fontWeight: 600, color: active ? 'var(--neutral-900)' : 'var(--neutral-600)' }}>
                       {m.label}
                       {m.required && <span style={{ marginLeft: 6, fontSize: 10, color: 'var(--neutral-400)', fontWeight: 400 }}>requis</span>}
+                      {m.includedIn && (
+                        <span style={{ marginLeft: 6, fontSize: 10, color: 'var(--neutral-400)', fontWeight: 400 }}>
+                          inclus dans {m.includedInLabel}
+                        </span>
+                      )}
                     </div>
                     <div style={{ fontSize: 11.5, color: 'var(--neutral-500)', marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.desc}</div>
                   </div>
-                  <Toggle checked={!!active} onChange={() => !m.required && toggle(m.key)} disabled={m.required} size="sm"/>
+                  <Toggle checked={!!active} onChange={() => !locked && toggle(m.key)} disabled={locked} size="sm"/>
                 </div>
               );
             })}

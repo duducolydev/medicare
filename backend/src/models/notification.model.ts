@@ -3,6 +3,7 @@ import mongoose, { Document, Schema } from 'mongoose';
 export type NotifType =
   | 'emergency_new'
   | 'admission_new'
+  | 'admission_request'
   | 'lab_result'
   | 'appointment_new'
   | 'appointment_cancelled'
@@ -14,11 +15,13 @@ export type NotifType =
   | 'leave_requested'
   | 'leave_approved'
   | 'leave_rejected'
+  | 'leave_conflict'
   | 'imaging_new'
   | 'imaging_done'
   | 'imaging_report'
   | 'incident_new'
   | 'incident_closed'
+  | 'death_declared'
   | 'info';
 
 export interface INotification extends Document {

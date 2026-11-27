@@ -16,6 +16,8 @@ export interface PatientProfile {
   insurance: { provider: string; memberId: string; coverage: number };
   isVip: boolean;
   user: User;
+  address?: { street?: string; city?: string; region?: string; country?: string };
+  emergencyContact?: { name?: string; phone?: string; relationship?: string };
 }
 
 interface PatientAuthContextType {

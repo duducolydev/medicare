@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Icon, Avatar } from '../ui';
 import { useAuth } from '../../context/AuthContext';
+import { usePermissions } from '../../hooks/usePermissions';
 import { useSettings } from '../../context/SettingsContext';
 import { api } from '../../services/api';
 
@@ -38,6 +39,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'consultations',   label: 'Consultations',     icon: 'stethoscope',     module: 'consultations'   },
       { id: 'teleconsult',     label: 'Téléconsultation',  icon: 'video',           module: 'teleconsultation'},
       { id: 'urgences',        label: 'Urgences',          icon: 'activity',        module: 'urgences'        },
+      { id: 'admissions',      label: 'Bureau des entrées',icon: 'file-text',       module: 'admissions'      },
       { id: 'hospitalisation', label: 'Hospitalisation',   icon: 'building',        module: 'hospitalisation' },
     ],
   },
@@ -59,11 +61,14 @@ const NAV_GROUPS: NavGroup[] = [
     label: 'Finance & Gestion',
     icon: 'wallet',
     items: [
-      { id: 'billing',           label: 'Facturation',         icon: 'wallet',    module: 'facturation'       },
+      { id: 'billing',           label: 'Facturation',         icon: 'file',      module: 'facturation'       },
+      { id: 'caisse',            label: 'Caisse & Paiements',  icon: 'wallet',    module: 'paiements'         },
+      { id: 'assurances',        label: 'Assurances',          icon: 'shield',    module: 'assurances'        },
       { id: 'comptabilite',      label: 'Comptabilité',        icon: 'coins',     module: 'comptabilite'      },
       { id: 'approvisionnement', label: 'Approvisionnement',   icon: 'package',   module: 'approvisionnement' },
       { id: 'qualite',           label: 'Qualité & Incidents', icon: 'shield',    module: 'qualite'           },
       { id: 'analytics',         label: 'Analytique',          icon: 'chart-bar', module: 'analytique'        },
+      { id: 'rapports',          label: 'Rapports',            icon: 'file-text', module: 'rapports'          },
     ],
   },
   {
@@ -113,6 +118,7 @@ const Sidebar: React.FC<SidebarProps> = ({ active, onNavigate, collapsed = false
   const { user, logout } = useAuth();
   const { settings }     = useSettings();
   const modules          = settings?.modules as unknown as Record<string, boolean> | undefined;
+  const { canView }      = usePermissions();
 
   const [stockAlertCount, setStockAlertCount] = useState(0);
   const [msgUnreadCount,  setMsgUnreadCount]  = useState(0);
@@ -158,8 +164,14 @@ const Sidebar: React.FC<SidebarProps> = ({ active, onNavigate, collapsed = false
     return null;
   };
 
-  const isVisible = (item: NavItem) =>
-    item.module === null || !modules || modules[item.module] !== false;
+  // Un module coupé dans les paramètres disparaît pour tout le monde ; un module
+  // actif mais hors des droits du rôle disparaît pour cet utilisateur, au lieu
+  // de mener à un écran « Accès refusé ».
+  const isVisible = (item: NavItem) => {
+    if (item.module === null) return true;
+    if (modules && modules[item.module] === false) return false;
+    return canView(item.module);
+  };
 
   // ── Rendu d'un item (mode étendu) ─────────────────────────────────────────
   const renderItem = (item: NavItem) => {
@@ -219,7 +231,6 @@ const Sidebar: React.FC<SidebarProps> = ({ active, onNavigate, collapsed = false
 
   // ── Mode réduit ───────────────────────────────────────────────────────────
   if (collapsed) {
-    const allItems = NAV_GROUPS.flatMap(g => g.items);
     return (
       <aside style={{
         width: 60, background: 'white', borderRight: '1px solid var(--neutral-100)',

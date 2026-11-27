@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { nextSequence, maxExistingSeq } from '../models/counter.model';
 import { Vehicle }          from '../models/vehicle.model';
 import { TransportRequest } from '../models/transportRequest.model';
 import { User }             from '../models/user.model';
@@ -7,7 +8,7 @@ import { AppError }         from '../middlewares/error.middleware';
 const DRIVER_POSITIONS = ['Chauffeur', 'Ambulancier(ère)'];
 
 const REQ_POP = [
-  { path: 'patient',     select: 'patientNumber user', populate: { path: 'user', select: 'firstName lastName' } },
+  { path: 'patient',     select: 'patientId user', populate: { path: 'user', select: 'firstName lastName' } },
   { path: 'requestedBy', select: 'firstName lastName' },
   { path: 'driver',      select: 'firstName lastName phone position' },
   { path: 'vehicle',     select: 'vehicleNumber name type licensePlate status capacity' },
@@ -15,14 +16,13 @@ const REQ_POP = [
 ];
 
 async function nextRequestNumber(): Promise<string> {
-  const year  = new Date().getFullYear();
-  const count = await TransportRequest.countDocuments();
-  return `TRP-${year}-${String(count + 1).padStart(4, '0')}`;
+  const year   = new Date().getFullYear();
+  const prefix = `TRP-${year}-`;
+  return nextSequence('transport-request:' + year, prefix, 4, () => maxExistingSeq(TransportRequest, 'requestNumber', prefix));
 }
 
 async function nextVehicleNumber(): Promise<string> {
-  const count = await Vehicle.countDocuments();
-  return `VEH-${String(count + 1).padStart(3, '0')}`;
+  return nextSequence('vehicle', 'VEH-', 3, () => maxExistingSeq(Vehicle, 'vehicleNumber', 'VEH-'));
 }
 
 // GET /transport/stats

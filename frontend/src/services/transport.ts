@@ -26,7 +26,7 @@ export interface Vehicle {
 export interface TransportRequest {
   _id:               string;
   requestNumber:     string;
-  patient?:          { _id: string; patientNumber?: string; user: { firstName: string; lastName: string } };
+  patient?:          { _id: string; patientId?: string; user: { firstName: string; lastName: string } };
   requestedBy:       { _id: string; firstName: string; lastName: string };
   priority:          TransportPriority;
   type:              TransportType;

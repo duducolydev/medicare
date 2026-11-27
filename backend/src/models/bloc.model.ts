@@ -22,6 +22,8 @@ export interface IBlocIntervention extends Document {
   complications?:     string;
   actualStartAt?:     Date;
   actualEndAt?:       Date;
+  /** Honoraires de l'acte opératoire, utilisés pour la facturation (0 = non facturé) */
+  fee:                number;
   createdBy:          Types.ObjectId;
   createdAt:          Date;
   updatedAt:          Date;
@@ -45,6 +47,7 @@ const schema = new Schema<IBlocIntervention>({
   complications:      { type: String, trim: true },
   actualStartAt:      { type: Date },
   actualEndAt:        { type: Date },
+  fee:                { type: Number, default: 0, min: 0 },
   createdBy:          { type: Schema.Types.ObjectId, ref: 'User', required: true },
 }, { timestamps: true });
 

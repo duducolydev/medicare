@@ -16,6 +16,7 @@ export interface MorgueBody {
   slot:                   string;
   status:                 BodyStatus;
   patient?:               { _id: string; patientId?: string; user: { firstName: string; lastName: string } };
+  emergency?:             { _id: string; motif?: string; arrivalTime?: string; diagnosisRetenu?: string; triageLevel?: number };
   admittedAt:             string;
   admittedBy:             { _id: string; firstName: string; lastName: string };
   doctorDeclarant?:       { _id: string; firstName: string; lastName: string };
@@ -44,15 +45,40 @@ export async function getBodies(params?: {
   return data;
 }
 
-export async function admitBody(body: {
+export interface AdmitBodyPayload {
   lastName: string; firstName: string; gender: string;
   dateOfBirth?: string; dateOfDeath: string;
   circumstance: DeathCircumstance; causeOfDeath?: string;
-  slot: string; patientId?: string;
+  slot: string;
+  /** Dossier patient à rattacher : il sera marqué décédé. */
+  patientId?: string;
+  /** Passage aux urgences à l'origine du décès. */
+  emergencyId?: string;
   doctorDeclarantId?: string; deathCertificateNumber?: string; notes?: string;
-}): Promise<MorgueBody> {
-  const { data } = await api.post<{ body: MorgueBody }>('/morgue', body);
+}
+
+export async function admitBody(body: AdmitBodyPayload): Promise<MorgueBody> {
+  const { data } = await api.post<{ body: MorgueBody; cancelledAppointments?: number }>('/morgue', body);
   return data.body;
+}
+
+/** Décès prononcés aux urgences et pas encore enregistrés à la morgue. */
+export interface PendingDeath {
+  _id:              string;
+  patientName:      string;
+  patientAge?:      number;
+  patientGender?:   'M' | 'F';
+  motif:            string;
+  arrivalTime:      string;
+  dischargedAt?:    string;
+  diagnosisRetenu?: string;
+  linkedPatient?:   { _id: string; patientId?: string; dateOfBirth?: string; gender?: string; user: { firstName: string; lastName: string } };
+  assignedDoctor?:  { _id: string; user: { firstName: string; lastName: string } };
+}
+
+export async function getPendingDeaths(days?: number): Promise<PendingDeath[]> {
+  const { data } = await api.get<{ pendingDeaths: PendingDeath[] }>('/morgue/pending-deaths', { params: days ? { days } : undefined });
+  return data.pendingDeaths;
 }
 
 export async function updateBody(id: string, body: Partial<{

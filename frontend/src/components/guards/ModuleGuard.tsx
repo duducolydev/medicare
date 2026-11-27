@@ -2,12 +2,13 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useModules, AppModules } from '../../context/SettingsContext';
 import { useAuth } from '../../context/AuthContext';
+import { permissionIdOf, isGuardedModule } from '../../lib/permissions';
 import Icon from '../ui/Icon';
 import Button from '../ui/Button';
 
 const MODULE_LABELS: Partial<Record<keyof AppModules, string>> = {
   dpe:               'Dossier Patient (DPE)',
-  admissions:        'Admissions',
+  admissions:        'Bureau des entrées',
   hospitalisation:   'Hospitalisation',
   urgences:          'Urgences',
   agenda:            'Agenda & RDV',
@@ -20,7 +21,7 @@ const MODULE_LABELS: Partial<Record<keyof AppModules, string>> = {
   pharmacie:         'Pharmacie & Stock',
   soinsInfirmiers:   'Soins infirmiers',
   facturation:       'Facturation',
-  paiements:         'Paiements',
+  paiements:         'Caisse & Paiements',
   assurances:        'Assurances & Mutuelles',
   comptabilite:      'Comptabilité',
   approvisionnement: 'Approvisionnement',
@@ -28,7 +29,7 @@ const MODULE_LABELS: Partial<Record<keyof AppModules, string>> = {
   planning:          'Planning & Gardes',
   conges:            'Congés & Absences',
   analytique:        'Analytique',
-  rapports:          'Rapports & Stats',
+  rapports:          'Rapports',
   qualite:           'Qualité & Incidents',
   notifications:     'Notifications',
   messagerie:        'Messagerie',
@@ -38,24 +39,43 @@ const MODULE_LABELS: Partial<Record<keyof AppModules, string>> = {
   morgue:            'Morgue',
 };
 
-// Mapping clé module frontend → identifiant module permission backend
-const PERMISSION_KEY: Partial<Record<keyof AppModules, string>> = {
-  dpe:             'patients',
-  soinsInfirmiers: 'soins',
-  // tous les autres ont la même clé
-};
-
 interface ModuleGuardProps {
   module: keyof AppModules;
+  /**
+   * 'staff' (défaut) : message interne, avec raccourci vers les paramètres.
+   * 'public' : message destiné aux patients (portail), sans référence à l'administration.
+   */
+  audience?: 'staff' | 'public';
   children: React.ReactNode;
 }
 
-const ModuleGuard: React.FC<ModuleGuardProps> = ({ module, children }) => {
+const ModuleGuard: React.FC<ModuleGuardProps> = ({ module, audience = 'staff', children }) => {
   const modules    = useModules();
   const { user, hasPermission } = useAuth();
   const navigate   = useNavigate();
 
-  // 1. Module désactivé au niveau paramètres
+  // 1. Module désactivé au niveau paramètres — version patient
+  if (!modules[module] && audience === 'public') {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--neutral-50)' }}>
+        <div style={{ textAlign: 'center', maxWidth: 420, padding: '0 32px' }}>
+          <div style={{ width: 80, height: 80, borderRadius: 20, background: 'var(--neutral-100)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 24px' }}>
+            <Icon name="phone" size={36} color="var(--neutral-400)"/>
+          </div>
+          <h2 style={{ margin: '0 0 12px', fontSize: 22, fontWeight: 700, letterSpacing: '-0.02em', color: 'var(--neutral-900)' }}>
+            Portail indisponible
+          </h2>
+          <p style={{ margin: '0 0 28px', color: 'var(--neutral-600)', lineHeight: 1.6, fontSize: 15 }}>
+            Le portail patient n'est pas ouvert pour le moment. Contactez votre établissement
+            pour prendre rendez-vous ou consulter votre dossier.
+          </p>
+          <Button variant="primary" size="md" icon="home" onClick={() => navigate('/')}>Retour à l'accueil</Button>
+        </div>
+      </div>
+    );
+  }
+
+  // 1 bis. Module désactivé au niveau paramètres — version interne
   if (!modules[module]) {
     const label = MODULE_LABELS[module] ?? module;
     return (
@@ -84,8 +104,8 @@ const ModuleGuard: React.FC<ModuleGuardProps> = ({ module, children }) => {
 
   // 2. Vérification permission rôle (admins passent toujours)
   if (user && user.role !== 'admin') {
-    const permModule = (PERMISSION_KEY[module] as string) ?? (module as string);
-    if (!hasPermission(permModule, 'view')) {
+    const permModule = permissionIdOf(module);
+    if (isGuardedModule(module) && !hasPermission(permModule, 'view')) {
       const label = MODULE_LABELS[module] ?? module;
       return (
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--neutral-50)', minHeight: 0 }}>

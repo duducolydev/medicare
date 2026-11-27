@@ -3,16 +3,18 @@ import { useNavigate } from 'react-router-dom';
 import {
   getEmergencies, createEmergency, updateEmergency, deleteEmergency,
   getDepartments, promoteToPatient,
-  Emergency, CreateEmergencyPayload, TriageLevel, Orientation, EmergencyVitals, DepartmentItem,
+  Emergency, TriageLevel, Orientation, EmergencyVitals, DepartmentItem,
 } from '../services/emergency';
 import { adminGetAllDoctors } from '../services/staff';
 import { adminGetAllPatients } from '../services/patients';
 import { createAdmission } from '../services/hospitalisation';
 import { getAvailableRooms } from '../services/rooms';
+import { admitBody, type DeathCircumstance } from '../services/morgue';
 import type { RoomType } from '../services/rooms';
 import { Doctor } from '../types';
 import { usePermissions } from '../hooks/usePermissions';
 import { confirmDelete } from '../lib/confirm';
+import { useDateFormatter } from '../context/SettingsContext';
 
 // ── Constantes triage ────────────────────────────────────────────────────────
 
@@ -32,6 +34,13 @@ const ORIENTATIONS: { value: Orientation; label: string; icon: string }[] = [
   { value: 'deces',           label: 'Décès',           icon: '✝️'  },
 ];
 
+const CIRCUMSTANCES: { value: DeathCircumstance; label: string }[] = [
+  { value: 'natural',      label: 'Cause naturelle'     },
+  { value: 'accidental',   label: 'Accident'            },
+  { value: 'undetermined', label: 'Indéterminée'        },
+  { value: 'judicial',     label: 'Judiciaire / légale' },
+];
+
 const ROOM_TYPE_CFG: Record<RoomType, { label: string; color: string; bg: string }> = {
   standard:    { label: 'Standard',    color: '#1E40AF', bg: '#EFF6FF' },
   private:     { label: 'Privée',      color: '#7C3AED', bg: '#F5F3FF' },
@@ -49,10 +58,6 @@ function timeAgo(iso: string): string {
   const h = Math.floor(diff / 60);
   const m = diff % 60;
   return m > 0 ? `${h}h${m.toString().padStart(2, '0')}` : `${h}h`;
-}
-
-function fmtTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 }
 
 function toDatetimeLocal(d: Date): string {
@@ -284,6 +289,7 @@ const TakeChargeModal: React.FC<{
   emergency: Emergency; doctors: Doctor[]; departments: DepartmentItem[];
   onClose: () => void; onSaved: (e: Emergency) => void;
 }> = ({ emergency, doctors, departments, onClose, onSaved }) => {
+  const { fmtTime } = useDateFormatter();
   const [doctorId,     setDoctorId]     = useState((emergency.assignedDoctor as any)?._id ?? '');
   const [departmentId, setDepartmentId] = useState(emergency.department?._id ?? '');
   const [takenAt,      setTakenAt]      = useState(toDatetimeLocal(new Date()));
@@ -510,8 +516,15 @@ const OrientModal: React.FC<{
   const [saving,        setSaving]        = useState(false);
   const [error,         setError]         = useState('');
 
+  // Décès : enregistrement du corps à la morgue
+  const [toMorgue,      setToMorgue]      = useState(true);
+  const [slot,          setSlot]          = useState('');
+  const [circumstance,  setCircumstance]  = useState<DeathCircumstance>('natural');
+  const [certNumber,    setCertNumber]    = useState('');
+
   const needsDest = orientation !== '' && NEEDS_DESTINATION.includes(orientation as Orientation);
   const isHosp    = orientation === 'hospitalisation';
+  const isDeath   = orientation === 'deces';
   const duration  = dischargedAt ? formatDuration(emergency.arrivalTime, dischargedAt) : '—';
   const inCareDuration = emergency.takenInChargeAt && dischargedAt
     ? formatDuration(emergency.takenInChargeAt, dischargedAt)
@@ -535,23 +548,32 @@ const OrientModal: React.FC<{
     if (!diagnosis.trim())        { setError('Le diagnostic retenu est requis.'); return; }
     if (needsDest && !destDeptId) { setError('Le service de destination est requis.'); return; }
     if (!dischargedAt)            { setError("L'heure de sortie est requise."); return; }
+    if (isDeath && toMorgue && !slot.trim()) {
+      setError("L'emplacement (case) de la morgue est requis pour enregistrer le corps.");
+      return;
+    }
+
+    // Une hospitalisation exige un dossier patient et un médecin référent.
+    // Sans cela, l'admission était silencieusement ignorée : le patient sortait
+    // des urgences sans jamais être hospitalisé.
+    if (isHosp && !emergency.linkedPatient) {
+      setError("Hospitalisation impossible : aucun dossier patient n'est lié à cette urgence. Créez ou liez le dossier, puis recommencez.");
+      return;
+    }
+    if (isHosp && !doctor?._id) {
+      setError("Hospitalisation impossible : aucun médecin n'est assigné à cette urgence. Assignez un médecin, puis recommencez.");
+      return;
+    }
+
     setSaving(true); setError('');
     try {
-      const { emergency: updated } = await updateEmergency(emergency._id, {
-        status:                'discharged',
-        orientation:           orientation as Orientation,
-        diagnosisRetenu:       diagnosis.trim(),
-        departmentDestination: destDeptId || undefined,
-        dischargedAt,
-        ordonnanceSortie:      ordonnance.trim() || undefined,
-        notes:                 notes.trim() || undefined,
-      });
-
-      // Création automatique de l'admission si patient lié et médecin assigné
-      if (isHosp && emergency.linkedPatient && doctor?._id) {
+      // L'admission est créée AVANT la clôture de l'urgence : si elle échoue
+      // (lit occupé, patient déjà hospitalisé…), l'urgence reste ouverte
+      // plutôt que de laisser un patient sorti mais non hospitalisé.
+      if (isHosp) {
         const selectedRoom = availRooms.find(r => r._id === roomRef);
-        const admPayload = {
-          patient:         emergency.linkedPatient._id,
+        await createAdmission({
+          patient:         emergency.linkedPatient!._id,
           doctor:          doctor._id,
           department:      destDeptId,
           room:            selectedRoom?.number,
@@ -561,9 +583,38 @@ const OrientModal: React.FC<{
           vitals:          emergency.vitals as any,
           notes:           notes.trim() || undefined,
           admissionDate:   dischargedAt,
-        };
-        await createAdmission(admPayload as any);
+        } as any);
       }
+
+      // Même principe que l'hospitalisation : le corps est enregistré AVANT la
+      // clôture. Si la case est occupée, l'urgence reste ouverte plutôt que de
+      // laisser un décès prononcé sans corps pris en charge.
+      if (isDeath && toMorgue) {
+        const parts = emergency.patientName.trim().split(/\s+/);
+        await admitBody({
+          firstName: emergency.linkedPatient?.user.firstName ?? parts[0],
+          lastName:  emergency.linkedPatient?.user.lastName  ?? (parts.slice(1).join(' ') || parts[0]),
+          gender:    emergency.patientGender ?? 'unknown',
+          dateOfDeath: dischargedAt,
+          circumstance,
+          causeOfDeath: diagnosis.trim() || undefined,
+          slot: slot.trim(),
+          patientId:   emergency.linkedPatient?._id,
+          emergencyId: emergency._id,
+          deathCertificateNumber: certNumber.trim() || undefined,
+          notes: notes.trim() || undefined,
+        });
+      }
+
+      const { emergency: updated } = await updateEmergency(emergency._id, {
+        status:                'discharged',
+        orientation:           orientation as Orientation,
+        diagnosisRetenu:       diagnosis.trim(),
+        departmentDestination: destDeptId || undefined,
+        dischargedAt,
+        ordonnanceSortie:      ordonnance.trim() || undefined,
+        notes:                 notes.trim() || undefined,
+      });
 
       onSaved(updated);
     } catch (e: any) {
@@ -669,7 +720,55 @@ const OrientModal: React.FC<{
           </Field>
         )}
 
-        {/* Alerte si hosp sans dossier patient lié */}
+        {/* Décès : prise en charge du corps par la morgue */}
+        {isDeath && (
+          <div style={{ padding: '14px 16px', borderRadius: 10, background: '#F9FAFB', border: '1px solid var(--neutral-200)', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
+              <input type="checkbox" checked={toMorgue} onChange={e => setToMorgue(e.target.checked)} style={{ width: 16, height: 16, cursor: 'pointer' }} />
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--neutral-800)' }}>Enregistrer le corps à la morgue</span>
+            </label>
+
+            {toMorgue ? (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <Field label="Emplacement / Case" required>
+                    <input style={inp} value={slot} onChange={e => setSlot(e.target.value)} placeholder="Ex : A-01, B-03" />
+                  </Field>
+                  <Field label="Circonstances du décès">
+                    <select style={inp} value={circumstance} onChange={e => setCircumstance(e.target.value as DeathCircumstance)}>
+                      {CIRCUMSTANCES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+                    </select>
+                  </Field>
+                </div>
+                <Field label="N° certificat de décès">
+                  <input style={inp} value={certNumber} onChange={e => setCertNumber(e.target.value)} placeholder="DC-2026-XXXX" />
+                </Field>
+                <div style={{ fontSize: 12.5, color: 'var(--neutral-600)', lineHeight: 1.5 }}>
+                  Le diagnostic retenu servira de cause du décès. Le corps recevra un numéro
+                  d'enregistrement visible dans le module Morgue.
+                </div>
+              </>
+            ) : (
+              <div style={{ fontSize: 13, color: '#92400E', background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: 8, padding: '10px 14px', lineHeight: 1.5 }}>
+                Le décès sera déclaré sans enregistrement du corps. Il apparaîtra dans le module
+                Morgue sous « Décès à enregistrer » jusqu'à sa prise en charge.
+              </div>
+            )}
+
+            {emergency.linkedPatient ? (
+              <div style={{ fontSize: 13, color: '#1E40AF', background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: 8, padding: '10px 14px', lineHeight: 1.5 }}>
+                Le dossier de <strong>{emergency.linkedPatient.user.firstName} {emergency.linkedPatient.user.lastName}</strong> sera
+                marqué décédé : ses rendez-vous à venir seront annulés et les rappels automatiques coupés.
+              </div>
+            ) : (
+              <div style={{ fontSize: 12.5, color: 'var(--neutral-500)', lineHeight: 1.5 }}>
+                Aucun dossier patient lié : seul l'enregistrement à la morgue sera créé.
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Alerte si hosp sans dossier patient lie /}
         {isHosp && !emergency.linkedPatient && (
           <div style={{ padding: '10px 14px', borderRadius: 8, background: '#FFFBEB', border: '1px solid #FDE68A', fontSize: 13, color: '#92400E', lineHeight: 1.5 }}>
             <strong>Aucun dossier patient lié.</strong> L'hospitalisation devra être créée manuellement depuis le module Hospitalisation après avoir lié ce patient à un dossier.
@@ -721,6 +820,7 @@ const EmergencyCard: React.FC<{
   onDelete: () => void;
   onViewDossier: (patientId: string) => void;
 }> = ({ item, isAdmin, onTakeCharge, onOrient, onDelete, onViewDossier }) => {
+  const { fmtTime } = useDateFormatter();
   const t = TRIAGE[item.triageLevel];
   const doctor = item.assignedDoctor as any;
 
@@ -825,6 +925,7 @@ const ALL_LEVELS = new Set<TriageLevel>([1, 2, 3, 4, 5]);
 const Urgences: React.FC = () => {
   const { isAdmin } = usePermissions();
   const navigate    = useNavigate();
+  const { fmtDate } = useDateFormatter();
   const [items,       setItems]       = useState<Emergency[]>([]);
   const [doctors,     setDoctors]     = useState<Doctor[]>([]);
   const [departments, setDepartments] = useState<DepartmentItem[]>([]);
@@ -915,8 +1016,8 @@ const Urgences: React.FC = () => {
 
   const isToday = filterDate === todayStr();
   const dateLabel = isToday
-    ? new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })
-    : new Date(filterDate + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    ? fmtDate(new Date())
+    : fmtDate(new Date(filterDate + 'T12:00:00'));
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--neutral-50)' }}>

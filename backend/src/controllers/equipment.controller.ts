@@ -1,13 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
+import { nextSequence, maxExistingSeq } from '../models/counter.model';
 import { Equipment } from '../models/equipment.model';
 import { AppError }  from '../middlewares/error.middleware';
 
 const POPULATE = [{ path: 'maintenanceHistory.performedBy', select: 'firstName lastName' }];
 
 async function nextNumber(): Promise<string> {
-  const year  = new Date().getFullYear();
-  const count = await Equipment.countDocuments();
-  return `EQP-${year}-${String(count + 1).padStart(4, '0')}`;
+  const year   = new Date().getFullYear();
+  const prefix = `EQP-${year}-`;
+  return nextSequence('equipment:' + year, prefix, 4, () => maxExistingSeq(Equipment, 'equipmentNumber', prefix));
 }
 
 // GET /equipment

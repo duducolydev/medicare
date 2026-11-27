@@ -26,6 +26,7 @@ export interface BlocIntervention {
   room:               { _id: string; name: string; code: string; specialty?: string; status: ORStatus };
   scheduledAt:        string;
   estimatedDuration:  number;
+  fee:                number;
   interventionType:   string;
   status:             InterventionStatus;
   priority:           InterventionPriority;
@@ -77,7 +78,7 @@ export async function updateRoom(id: string, body: Partial<{
 // ── Interventions ─────────────────────────────────────────────────────────────
 
 export async function getInterventions(params?: {
-  status?: string; room?: string; priority?: string;
+  status?: string; room?: string; priority?: string; patient?: string;
 }): Promise<{ interventions: BlocIntervention[] }> {
   const { data } = await api.get('/bloc', { params });
   return data;
@@ -87,7 +88,7 @@ export async function createIntervention(body: {
   patient: string; surgeon: string; anesthesiologist?: string;
   interventionType: string; room: string; scheduledAt: string;
   estimatedDuration: number; priority: InterventionPriority;
-  anesthesiaType: AnesthesiaType; preOpNotes?: string;
+  anesthesiaType: AnesthesiaType; preOpNotes?: string; fee?: number;
 }): Promise<BlocIntervention> {
   const { data } = await api.post<{ intervention: BlocIntervention }>('/bloc', body);
   return data.intervention;
@@ -99,7 +100,7 @@ export async function updateIntervention(id: string, body: Partial<{
   interventionType: string; room: string; scheduledAt: string;
   estimatedDuration: number; priority: InterventionPriority;
   anesthesiaType: AnesthesiaType; preOpNotes: string;
-  surgeon: string; anesthesiologist: string;
+  surgeon: string; anesthesiologist: string; fee: number;
 }>): Promise<BlocIntervention> {
   const { data } = await api.patch<{ intervention: BlocIntervention }>(`/bloc/${id}`, body);
   return data.intervention;

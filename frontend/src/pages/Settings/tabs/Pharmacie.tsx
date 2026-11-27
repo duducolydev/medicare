@@ -366,7 +366,7 @@ export default function TabPharmacie() {
           <input type="checkbox" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} style={{ width: 15, height: 15 }}/>
           Afficher inactifs
         </label>
-        <Button variant="primary" size="md" onClick={() => { setEditDrug(null); setShowModal(true); }} iconLeft="plus">
+        <Button variant="primary" size="md" onClick={() => { setEditDrug(null); setShowModal(true); }} icon="plus">
           Nouveau médicament
         </Button>
       </div>

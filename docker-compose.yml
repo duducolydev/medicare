@@ -1,0 +1,79 @@
+# MediCare — stack complète : MongoDB + API + frontend (nginx)
+#
+#   cp .env.docker.example .env      # puis renseigner JWT_SECRET, etc.
+#   docker compose up -d --build
+#   → http://localhost:8080
+#
+# Seed de démonstration (une fois la stack démarrée) :
+#   docker compose exec backend node dist/seed.js
+
+name: medicare
+
+services:
+  mongo:
+    image: mongo:7.0
+    restart: unless-stopped
+    # Replica set mono-nœud : requis pour les transactions MongoDB
+    # (dispensation pharmacie, réception des bons de commande…)
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      # Initialise le replica set au premier démarrage, puis vérifie qu'il est opérationnel
+      test: ["CMD", "mongosh", "--quiet", "--eval", "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }).ok }"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    # Décommenter pour accéder à la base depuis l'hôte (Compass, mongosh…)
+    # ports:
+    #   - "27017:27017"
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      MONGODB_URI: mongodb://mongo:27017/medicare?replicaSet=rs0
+      MONGO_URI: mongodb://mongo:27017/medicare?replicaSet=rs0
+      JWT_SECRET: ${JWT_SECRET:?Définissez JWT_SECRET dans .env}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      CORS_ORIGIN: ${PUBLIC_URL:-http://localhost:8080}
+      FRONTEND_URL: ${PUBLIC_URL:-http://localhost:8080}
+      TRUST_PROXY: 1
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      JAAS_APP_ID: ${JAAS_APP_ID:-}
+      JAAS_API_KEY_ID: ${JAAS_API_KEY_ID:-}
+      JAAS_PRIVATE_KEY_FILE: ./jaas-private-key.pem
+    volumes:
+      - uploads:/app/uploads
+      - backups:/app/backups
+      # Clé privée JaaS (téléconsultation) — montée en lecture seule, jamais copiée dans l'image
+      - ${JAAS_PRIVATE_KEY_PATH:-./backend/jaas-private-key.pem}:/app/jaas-private-key.pem:ro
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_JITSI_DOMAIN: ${VITE_JITSI_DOMAIN:-8x8.vc}
+        VITE_JAAS_APP_ID: ${VITE_JAAS_APP_ID:-}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-8080}:80"
+
+volumes:
+  mongo-data:
+  uploads:
+  backups:

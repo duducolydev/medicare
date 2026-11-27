@@ -1,15 +1,16 @@
 import { Request, Response, NextFunction } from 'express';
 import { Admission } from '../models/admission.model';
 import { Room }      from '../models/room.model';
-import { assignBed, freeBed } from './room.controller';
+import { assignBed, freeBed, assertBedAvailable } from './room.controller';
 import { AppError }  from '../middlewares/error.middleware';
 import { pushToRoles } from '../services/notification.service';
+import { assertPatientAlive } from '../services/patient-death.service';
 
 const POPULATE = [
   { path: 'patient', populate: { path: 'user', select: 'firstName lastName avatar' } },
   { path: 'doctor',  populate: { path: 'user', select: 'firstName lastName' } },
   { path: 'department', select: 'name code icon floor' },
-  { path: 'roomRef',    select: 'number floor type status' },
+  { path: 'roomRef',    select: 'number floor type status dailyRate' },
   { path: 'createdBy',  select: 'firstName lastName role' },
 ];
 
@@ -55,6 +56,7 @@ export const getAdmissions = async (req: Request, res: Response, next: NextFunct
     const { status, department, doctor, search, dateFrom, dateTo, page = 1, limit = 50 } = req.query;
 
     const filter: Record<string, unknown> = {};
+    if (req.query.patient) filter.patient = req.query.patient;
     if (status)     filter.status     = status;
     if (department) filter.department = department;
     if (doctor)     filter.doctor     = doctor;
@@ -101,8 +103,15 @@ export const createAdmission = async (req: Request, res: Response, next: NextFun
     if (!department) throw new AppError('Le service est requis.', 400);
     if (!motif?.trim()) throw new AppError('Le motif d\'hospitalisation est requis.', 400);
 
+    await assertPatientAlive(patient, 'Une hospitalisation');
+
     const existing = await Admission.findOne({ patient, status: { $ne: 'discharged' } });
     if (existing) throw new AppError('Ce patient est déjà hospitalisé.', 409);
+
+    // Contrôler la disponibilité du lit AVANT de créer l'admission : sinon, un lit
+    // indisponible laissait une admission orpheline et tout nouvel essai était
+    // refusé avec « patient déjà hospitalisé ».
+    if (roomRef) await assertBedAvailable(roomRef, bedNumber);
 
     const admission = await Admission.create({
       patient, doctor, department,
@@ -117,10 +126,16 @@ export const createAdmission = async (req: Request, res: Response, next: NextFun
     });
 
     if (roomRef) {
-      const { bedNumber: assignedBed, room: roomDoc } = await assignBed(roomRef, admission._id, bedNumber);
-      admission.bedNumber = assignedBed;
-      admission.room      = `${roomDoc.number} — Lit ${assignedBed}`;
-      await admission.save();
+      try {
+        const { bedNumber: assignedBed, room: roomDoc } = await assignBed(roomRef, admission._id, bedNumber);
+        admission.bedNumber = assignedBed;
+        admission.room      = `${roomDoc.number} — Lit ${assignedBed}`;
+        await admission.save();
+      } catch (err) {
+        // Lit pris entre-temps : retirer l'admission pour ne pas bloquer le patient
+        await admission.deleteOne();
+        throw err;
+      }
     }
 
     const populated = await Admission.findById(admission._id).populate(POPULATE as any);
@@ -215,8 +230,13 @@ export const dischargeAdmission = async (req: Request, res: Response, next: Next
 
 export const deleteAdmission = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const admission = await Admission.findByIdAndDelete(req.params.id);
+    const admission = await Admission.findById(req.params.id);
     if (!admission) throw new AppError('Admission introuvable.', 404);
+
+    // Libérer le lit : sans cela, il restait occupé par une admission inexistante
+    if (admission.roomRef) await freeBed(admission.roomRef, admission._id);
+
+    await admission.deleteOne();
     res.json({ message: 'Admission supprimée.' });
   } catch (err) { next(err); }
 };

@@ -6,6 +6,11 @@ import {
   updateLabRequest, saveTestResults, getPatientLabHistory, cancelLabRequest,
 } from '../controllers/lab.controller';
 
+import { validate } from '../middlewares/validate.middleware';
+import {
+  createLabRequestSchema, updateLabRequestSchema, labResultsSchema,
+} from '../validators/clinical.validators';
+
 const router = Router();
 router.use(authenticate);
 
@@ -21,10 +26,10 @@ router.get('/patient/:patientId', authorize('admin','doctor','staff','patient'),
 
 // ── Demandes ──────────────────────────────────────────────────────────────────
 router.get   ('/requests',              authorize('admin','doctor','staff'), getLabRequests);
-router.post  ('/requests',              authorize('admin','doctor','staff'), createLabRequest);
+router.post  ('/requests',              authorize('admin','doctor','staff'), validate({ body: createLabRequestSchema }), createLabRequest);
 router.get   ('/requests/:id',          authorize('admin','doctor','staff'), getLabRequestById);
-router.patch ('/requests/:id',          authorize('admin','doctor','staff'), updateLabRequest);
-router.post  ('/requests/:id/results',  authorize('admin','staff'),          saveTestResults);
+router.patch ('/requests/:id',          authorize('admin','doctor','staff'), validate({ body: updateLabRequestSchema }), updateLabRequest);
+router.post  ('/requests/:id/results',  authorize('admin','staff'),          validate({ body: labResultsSchema }), saveTestResults);
 router.delete('/requests/:id',          authorize('admin'),                  cancelLabRequest);
 
 export default router;

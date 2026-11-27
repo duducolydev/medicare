@@ -9,3 +9,5 @@ Thumbs.db
 coverage/
 .vite/
 *.pem
+state.txt
+demo.txt

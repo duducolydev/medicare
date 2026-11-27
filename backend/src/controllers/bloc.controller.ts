@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { nextSequence, maxExistingSeq } from '../models/counter.model';
 import { BlocIntervention } from '../models/bloc.model';
 import { OperatingRoom }    from '../models/operatingRoom.model';
 import { AppError }         from '../middlewares/error.middleware';
@@ -12,9 +13,72 @@ const POPULATE = [
 ];
 
 async function nextNumber(): Promise<string> {
-  const year  = new Date().getFullYear();
-  const count = await BlocIntervention.countDocuments();
-  return `BLK-${year}-${String(count + 1).padStart(4, '0')}`;
+  const year   = new Date().getFullYear();
+  const prefix = `BLK-${year}-`;
+  return nextSequence('bloc:' + year, prefix, 4, () => maxExistingSeq(BlocIntervention, 'interventionNumber', prefix));
+}
+
+/** Statuts qui occupent réellement un créneau. */
+const BOOKED = ['scheduled', 'in-progress'];
+
+/**
+ * Refuse une double réservation de la salle ou du chirurgien.
+ *
+ * Deux interventions se chevauchent si leurs créneaux
+ * [début, début + durée estimée] se recoupent. Sans ce contrôle, deux
+ * opérations pouvaient être planifiées dans la même salle à la même heure.
+ *
+ * @param excludeId intervention à ignorer (cas d'une modification)
+ */
+async function assertNoBlocConflict(
+  data: { room?: unknown; surgeon?: unknown; scheduledAt?: unknown; estimatedDuration?: unknown },
+  excludeId?: string,
+): Promise<void> {
+  const { room, surgeon, scheduledAt, estimatedDuration } = data;
+  if (!scheduledAt || !estimatedDuration) return;
+
+  const start = new Date(scheduledAt as string);
+  const end   = new Date(start.getTime() + Number(estimatedDuration) * 60_000);
+  if (Number.isNaN(start.getTime())) return;
+
+  // Fenêtre large : on recoupe ensuite précisément en mémoire
+  const windowStart = new Date(start.getTime() - 24 * 3600_000);
+  const candidates = await BlocIntervention.find({
+    status: { $in: BOOKED },
+    scheduledAt: { $gte: windowStart, $lte: end },
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+    $or: [
+      ...(room    ? [{ room }]       : []),
+      ...(surgeon ? [{ surgeon }]    : []),
+    ],
+  }).populate([
+    { path: 'room',    select: 'name code' },
+    { path: 'surgeon', select: 'user', populate: { path: 'user', select: 'firstName lastName' } },
+  ] as never);
+
+  const fmt = (d: Date) => d.toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+  for (const other of candidates) {
+    const oStart = new Date(other.scheduledAt);
+    const oEnd   = new Date(oStart.getTime() + other.estimatedDuration * 60_000);
+    if (oEnd <= start || oStart >= end) continue;   // pas de chevauchement
+
+    if (room && String((other.room as any)?._id ?? other.room) === String(room)) {
+      const name = (other.room as any)?.name ?? (other.room as any)?.code ?? 'cette salle';
+      throw new AppError(
+        `La salle ${name} est déjà occupée par l'intervention ${other.interventionNumber} (${fmt(oStart)} — ${fmt(oEnd)}).`,
+        409,
+      );
+    }
+    if (surgeon && String((other.surgeon as any)?._id ?? other.surgeon) === String(surgeon)) {
+      const u = (other.surgeon as any)?.user;
+      const name = u ? `Dr ${u.firstName} ${u.lastName}` : 'Ce chirurgien';
+      throw new AppError(
+        `${name} opère déjà sur l'intervention ${other.interventionNumber} (${fmt(oStart)} — ${fmt(oEnd)}).`,
+        409,
+      );
+    }
+  }
 }
 
 // ── Salles d'opération ────────────────────────────────────────────────────────
@@ -30,8 +94,7 @@ export const getRooms = async (_req: Request, res: Response, next: NextFunction)
 // POST /bloc/rooms
 export const createRoom = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const count = await OperatingRoom.countDocuments();
-    const code  = `BO-${String(count + 1).padStart(2, '0')}`;
+    const code = await nextSequence('operating-room', 'BO-', 2, () => maxExistingSeq(OperatingRoom, 'code', 'BO-'));
     const room  = await OperatingRoom.create({ ...req.body, code });
     res.status(201).json({ room });
   } catch (err) { next(err); }
@@ -67,6 +130,7 @@ export const getInterventions = async (req: Request, res: Response, next: NextFu
   try {
     const { status, room, priority } = req.query;
     const filter: Record<string, unknown> = {};
+    if (req.query.patient) filter.patient = req.query.patient;
     if (status)   filter.status   = status;
     if (room)     filter.room     = room;
     if (priority) filter.priority = priority;
@@ -82,6 +146,7 @@ export const getInterventions = async (req: Request, res: Response, next: NextFu
 // POST /bloc
 export const createIntervention = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
+    await assertNoBlocConflict(req.body);
     const interventionNumber = await nextNumber();
     const created = await BlocIntervention.create({ ...req.body, interventionNumber, createdBy: req.user!.id });
     const populated = await BlocIntervention.findById(created._id).populate(POPULATE as never);
@@ -122,12 +187,27 @@ export const updateIntervention = async (req: Request, res: Response, next: Next
   try {
     const allowed = ['interventionType','room','scheduledAt','estimatedDuration','status','priority',
       'anesthesiaType','anesthesiologist','assistants','preOpNotes','postOpNotes','complications',
-      'actualStartAt','actualEndAt','surgeon','patient'];
+      'actualStartAt','actualEndAt','surgeon','patient','fee'];
     const update: Record<string, unknown> = {};
     allowed.forEach(k => { if (req.body[k] !== undefined) update[k] = req.body[k]; });
 
     if (update.status === 'in-progress' && !update.actualStartAt) update.actualStartAt = new Date();
     if (update.status === 'completed'   && !update.actualEndAt)   update.actualEndAt   = new Date();
+
+    // Replanification : vérifier le créneau avec les valeurs résultantes
+    if (update.room || update.surgeon || update.scheduledAt || update.estimatedDuration) {
+      const current = await BlocIntervention.findById(req.params.id).select('room surgeon scheduledAt estimatedDuration status');
+      if (!current) throw new AppError('Intervention introuvable.', 404);
+      const nextStatus = (update.status ?? current.status) as string;
+      if (BOOKED.includes(nextStatus)) {
+        await assertNoBlocConflict({
+          room:              update.room              ?? current.room,
+          surgeon:           update.surgeon           ?? current.surgeon,
+          scheduledAt:       update.scheduledAt       ?? current.scheduledAt,
+          estimatedDuration: update.estimatedDuration ?? current.estimatedDuration,
+        }, req.params.id);
+      }
+    }
 
     const intervention = await BlocIntervention.findByIdAndUpdate(
       req.params.id, update, { new: true, runValidators: true }

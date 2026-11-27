@@ -12,6 +12,18 @@ import { DoctorRating } from '../models/doctor-rating.model';
 import { DOC_DIR } from '../middlewares/upload.middleware';
 import { generateConsultationPdf, generateOrdonnancePdf } from '../services/pdf.service';
 
+interface PrescriptionInput {
+  medication:    string;
+  dosage:        string;
+  frequency:     string;
+  duration:      string;
+  instructions?: string;
+  /** Référence au catalogue Pharmacie, si la ligne en vient */
+  drug?:         string;
+  /** Quantité à délivrer */
+  quantity?:     number;
+}
+
 const RECORD_POPULATE = [
   { path: 'doctor',      select: 'consultationFee specialty user', populate: { path: 'user', select: 'firstName lastName' } },
   { path: 'patient',     populate: { path: 'user', select: 'firstName lastName' } },
@@ -30,8 +42,10 @@ export const createConsultation = async (req: Request, res: Response, next: Next
       diagnosis, treatment, notes, followUpDate, type = 'consultation',
     } = req.body;
 
-    // Nettoyer : ne garder que les prescriptions avec les champs obligatoires remplis
-    const prescriptions: { medication: string; dosage: string; frequency: string; duration: string; instructions?: string }[] =
+    // Nettoyer : ne garder que les prescriptions avec les champs obligatoires remplis.
+    // `drug` relie la ligne au catalogue (délivrance possible en Pharmacie) ;
+    // sans lui, la prescription reste du texte libre.
+    const prescriptions: PrescriptionInput[] =
       ((req.body.prescriptions ?? []) as any[])
         .filter(p => p.medication?.trim() && p.dosage?.trim() && p.duration?.trim())
         .map(p => ({
@@ -40,6 +54,8 @@ export const createConsultation = async (req: Request, res: Response, next: Next
           frequency:    p.frequency?.trim() || '',
           duration:     p.duration.trim(),
           instructions: p.instructions?.trim() || undefined,
+          drug:         p.drug || undefined,
+          quantity:     p.quantity != null && Number(p.quantity) > 0 ? Number(p.quantity) : undefined,
         }));
 
     if (!appointmentId) throw new AppError('L\'identifiant du rendez-vous est requis.', 400);
@@ -87,12 +103,14 @@ export const createConsultation = async (req: Request, res: Response, next: Next
       treatment:     `${symptoms ? `Symptômes : ${symptoms}\n` : ''}${examination ? `Examen : ${examination}\n` : ''}${treatment || ''}`.trim() || undefined,
       diagnosis:     diagnosis || undefined,
       notes:         notes || undefined,
-      prescriptions: prescriptions.map((p: { medication: string; dosage: string; frequency: string; duration: string; instructions?: string }) => ({
+      prescriptions: prescriptions.map(p => ({
         medication:   p.medication,
         dosage:       p.dosage,
         frequency:    p.frequency,
         duration:     p.duration,
         instructions: p.instructions,
+        drug:         p.drug,
+        quantity:     p.quantity,
       })),
       followUpDate: followUpDate ? new Date(followUpDate) : undefined,
     });

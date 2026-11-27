@@ -26,6 +26,14 @@ export interface IMedicalRecord extends Document {
     duration: string;
     instructions?: string;
     remainingStock?: number;
+    /** Médicament du catalogue, quand l'ordonnance a été saisie depuis celui-ci.
+     *  Absent = prescription en texte libre (hors catalogue). */
+    drug?: mongoose.Types.ObjectId;
+    /** Quantité à délivrer, dans l'unité du médicament */
+    quantity?: number;
+    /** Renseignés à la délivrance : empêchent de délivrer deux fois la même ligne */
+    dispensedAt?: Date;
+    dispensing?: mongoose.Types.ObjectId;
   }[];
   documents: {
     name: string;
@@ -69,6 +77,10 @@ const medicalRecordSchema = new Schema<IMedicalRecord>(
         duration: { type: String, required: true },
         instructions: String,
         remainingStock: Number,
+        drug:        { type: Schema.Types.ObjectId, ref: 'Drug' },
+        quantity:    { type: Number, min: 1 },
+        dispensedAt: { type: Date },
+        dispensing:  { type: Schema.Types.ObjectId, ref: 'Dispensing' },
       },
     ],
     documents: [

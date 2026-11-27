@@ -6,6 +6,7 @@ import { Settings }  from '../models/settings.model';
 import { AppError }  from '../middlewares/error.middleware';
 import { sendWelcomeEmail, generateTempPassword } from '../services/email.service';
 import { pushToRoles } from '../services/notification.service';
+import { markPatientDeceased } from '../services/patient-death.service';
 
 const POPULATE = [
   { path: 'linkedPatient', populate: { path: 'user', select: 'firstName lastName avatar' } },
@@ -110,6 +111,8 @@ export const updateEmergency = async (req: Request, res: Response, next: NextFun
     const emergency = await Emergency.findById(req.params.id);
     if (!emergency) throw new AppError('Urgence introuvable.', 404);
 
+    let justDeclaredDeath = false;
+
     const {
       status, vitals, assignedDoctor, department, orientation,
       departmentDestination, diagnosisRetenu, ordonnanceSortie,
@@ -153,9 +156,36 @@ export const updateEmergency = async (req: Request, res: Response, next: NextFun
       emergency.diagnosisRetenu      = diagnosisRetenu.trim();
       if (departmentDestination) emergency.departmentDestination = departmentDestination;
       if (ordonnanceSortie?.trim())  emergency.ordonnanceSortie  = ordonnanceSortie.trim();
+
+      justDeclaredDeath = orientation === 'deces';
     }
 
     await emergency.save();
+
+    // ── Décès prononcé aux urgences ──────────────────────────────────────────
+    // Le dossier patient est marqué décédé (RDV à venir annulés, rappels
+    // coupés) et la morgue est prévenue qu'un corps est à prendre en charge.
+    if (justDeclaredDeath) {
+      const death = await markPatientDeceased(emergency.linkedPatient, {
+        date:       emergency.dischargedAt ?? new Date(),
+        cause:      emergency.diagnosisRetenu,
+        source:     'urgences',
+        recordedBy: req.user!.id,
+      });
+
+      const dossier = emergency.linkedPatient ? '' : ' · aucun dossier patient lié';
+      const annules = death.cancelledAppointments > 0
+        ? ` · ${death.cancelledAppointments} RDV annulé(s)`
+        : '';
+      pushToRoles(
+        ['admin', 'staff'],
+        'death_declared',
+        `Décès déclaré aux urgences — ${emergency.patientName}`,
+        `Cause retenue : ${emergency.diagnosisRetenu ?? '—'}${dossier}${annules}. Corps à enregistrer à la morgue.`,
+        '/morgue',
+      ).catch(() => {});
+    }
+
     const populated = await Emergency.findById(emergency._id).populate(POPULATE as any);
     res.json({ emergency: populated });
   } catch (err) { next(err); }
@@ -206,6 +236,16 @@ export const promoteToPatient = async (req: Request, res: Response, next: NextFu
 
     emergency.linkedPatient = patient._id as any;
     await emergency.save();
+
+    // Dossier ouvert après coup pour un décès déjà prononcé : le marquer aussitôt.
+    if (emergency.orientation === 'deces') {
+      await markPatientDeceased(patient._id as any, {
+        date:       emergency.dischargedAt ?? new Date(),
+        cause:      emergency.diagnosisRetenu,
+        source:     'urgences',
+        recordedBy: req.user!.id,
+      });
+    }
 
     if (!skipEmail) {
       sendWelcomeEmail({ to: email.trim(), firstName, lastName, password: tempPassword, clinicName })

@@ -62,12 +62,12 @@ const DEFAULTS: AppSettings = {
   timezone: 'Africa/Dakar', dateFormat: 'DD/MM/YYYY', timeFormat: '24h',
   isConfigured: false,
   modules: {
-    dpe: true, admissions: true, hospitalisation: false, urgences: true,
+    dpe: true, admissions: true, hospitalisation: true, urgences: false,
     agenda: true, consultations: true, teleconsultation: true, bloc: false,
     maternite: false, laboratoire: true, imagerie: false, pharmacie: true,
-    soinsInfirmiers: true, facturation: true, paiements: true, assurances: true,
+    soinsInfirmiers: false, facturation: true, paiements: true, assurances: true,
     comptabilite: false, approvisionnement: true, personnel: true,
-    planning: false, conges: false, analytique: true, rapports: true,
+    planning: true, conges: false, analytique: true, rapports: true,
     qualite: false, notifications: true, messagerie: true, portailPatient: true,
     equipements: false, transport: false, morgue: false,
   },
@@ -162,4 +162,37 @@ export function useCurrencySymbol(): string {
 export function useModules(): AppModules {
   const { settings } = useSettings();
   return settings?.modules ?? DEFAULTS.modules;
+}
+
+export function useDateFormatter() {
+  const { settings } = useSettings();
+  const tz     = settings?.timezone   ?? 'Africa/Dakar';
+  const dfmt   = settings?.dateFormat ?? 'DD/MM/YYYY';
+  const tfmt   = settings?.timeFormat ?? '24h';
+  const locale = settings?.language === 'en' ? 'en-US' : 'fr-FR';
+
+  const fmtDate = (d: string | Date | null | undefined): string => {
+    if (!d) return '—';
+    const date = typeof d === 'string' ? new Date(d) : d;
+    if (isNaN(date.getTime())) return '—';
+    if (dfmt === 'YYYY-MM-DD') {
+      return new Intl.DateTimeFormat('fr-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+    }
+    const loc = dfmt === 'MM/DD/YYYY' ? 'en-US' : locale;
+    return new Intl.DateTimeFormat(loc, { timeZone: tz, day: '2-digit', month: 'short', year: 'numeric' }).format(date);
+  };
+
+  const fmtTime = (d: string | Date | null | undefined): string => {
+    if (!d) return '—';
+    const date = typeof d === 'string' ? new Date(d) : d;
+    if (isNaN(date.getTime())) return '—';
+    return new Intl.DateTimeFormat(locale, { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: tfmt === '12h' }).format(date);
+  };
+
+  const fmtDateTime = (d: string | Date | null | undefined): string => {
+    if (!d) return '—';
+    return `${fmtDate(d)} ${fmtTime(d)}`;
+  };
+
+  return { fmtDate, fmtTime, fmtDateTime };
 }

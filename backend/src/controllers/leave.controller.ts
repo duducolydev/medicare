@@ -1,6 +1,8 @@
 import { Request, Response } from 'express';
+import { sendError } from '../middlewares/error.middleware';
 import mongoose from 'mongoose';
 import { LeaveRequest } from '../models/leave-request.model';
+import { Shift } from '../models/shift.model';
 import { User } from '../models/user.model';
 import { pushNotif, pushToRoles } from '../services/notification.service';
 
@@ -38,7 +40,7 @@ export const getLeaveStats = async (req: Request, res: Response) => {
     ]);
 
     res.json({ pending, onLeaveToday, approvedThisMonth });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 // ── Demandes ──────────────────────────────────────────────────────────────────
@@ -57,7 +59,7 @@ export const getLeaveRequests = async (req: Request, res: Response) => {
 
     const requests = await LeaveRequest.find(filter).populate(POPULATE as any).sort({ createdAt: -1 });
     res.json({ requests });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const getCurrentLeaves = async (req: Request, res: Response) => {
@@ -67,7 +69,7 @@ export const getCurrentLeaves = async (req: Request, res: Response) => {
       .populate(POPULATE as any)
       .sort({ startDate: 1 });
     res.json({ leaves });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const createLeaveRequest = async (req: Request, res: Response) => {
@@ -109,7 +111,7 @@ export const createLeaveRequest = async (req: Request, res: Response) => {
     ).catch(() => {});
 
     res.status(201).json({ request: populated });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const updateLeaveRequest = async (req: Request, res: Response) => {
@@ -151,7 +153,7 @@ export const updateLeaveRequest = async (req: Request, res: Response) => {
     await leave.save();
     const populated = await LeaveRequest.findById(leave._id).populate(POPULATE as any);
     res.json({ request: populated });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const updateLeaveStatus = async (req: Request, res: Response) => {
@@ -172,6 +174,42 @@ export const updateLeaveStatus = async (req: Request, res: Response) => {
 
     const populated = await LeaveRequest.findById(leave._id).populate(POPULATE as any);
 
+    // Gardes déjà planifiées sur la période approuvée.
+    // Le Planning refuse de créer une garde sur un congé validé, mais le congé
+    // peut être approuvé après coup : il faut alors prévenir pour réaffecter.
+    let shiftConflicts: { date: string; type: string; startTime: string; endTime: string }[] = [];
+    if (status === 'approuve') {
+      const dayStart = new Date(leave.startDate); dayStart.setHours(0, 0, 0, 0);
+      const dayEnd   = new Date(leave.endDate);   dayEnd.setHours(23, 59, 59, 999);
+      const shifts = await Shift.find({
+        staff: leave.staff,
+        type:  { $ne: 'repos' },
+        date:  { $gte: dayStart, $lte: dayEnd },
+      }).sort({ date: 1 });
+
+      shiftConflicts = shifts.map(s => ({
+        date:      fmt(s.date),
+        type:      s.type,
+        startTime: s.startTime,
+        endTime:   s.endTime,
+      }));
+
+      if (shiftConflicts.length > 0) {
+        const detail = shiftConflicts.map(c => `${c.date} (${c.type} ${c.startTime}-${c.endTime})`).join(', ');
+        const staffName = (populated as any)?.staff
+          ? `${(populated as any).staff.firstName} ${(populated as any).staff.lastName}`
+          : 'Ce membre';
+        // Prévenir les responsables : des gardes doivent être réaffectées
+        pushToRoles(
+          ['admin'],
+          'leave_conflict',
+          'Gardes à réaffecter',
+          `${staffName} est en congé validé mais reste planifié : ${detail}.`,
+          '/planning',
+        ).catch(() => {});
+      }
+    }
+
     pushNotif(
       leave.staff.toString(),
       status === 'approuve' ? ('leave_approved' as any) : ('leave_rejected' as any),
@@ -180,8 +218,9 @@ export const updateLeaveStatus = async (req: Request, res: Response) => {
       '/conges',
     ).catch(() => {});
 
-    res.json({ request: populated });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+    // shiftConflicts permet à l'interface d'alerter l'approbateur
+    res.json({ request: populated, shiftConflicts });
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const deleteLeaveRequest = async (req: Request, res: Response) => {
@@ -189,7 +228,7 @@ export const deleteLeaveRequest = async (req: Request, res: Response) => {
     const leave = await LeaveRequest.findByIdAndDelete(req.params.id);
     if (!leave) return res.status(404).json({ message: 'Demande introuvable.' });
     res.json({ message: 'Demande supprimée.' });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 // ── Soldes ────────────────────────────────────────────────────────────────────
@@ -211,7 +250,7 @@ export const getMyLeaveBalance = async (req: Request, res: Response) => {
 
     const usedDays = used[0]?.total ?? 0;
     res.json({ year, quota: ANNUAL_PAID_LEAVE_DAYS, used: usedDays, remaining: Math.max(0, ANNUAL_PAID_LEAVE_DAYS - usedDays) });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const getLeaveBalances = async (req: Request, res: Response) => {
@@ -235,5 +274,5 @@ export const getLeaveBalances = async (req: Request, res: Response) => {
     });
 
     res.json({ year, balances });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };

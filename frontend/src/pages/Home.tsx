@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Icon, Button, Badge, Card, Avatar, AvatarGroup, Logo } from '../components/ui';
-import { useSettings } from '../context/SettingsContext';
+import { useSettings, useDateFormatter } from '../context/SettingsContext';
 import { useAuth } from '../context/AuthContext';
 import {
   fetchLandingData, DEFAULT_STATS,
@@ -34,6 +34,7 @@ function scrollTo(anchor: string) {
 
 export default function Home() {
   const navigate = useNavigate();
+  const { fmtDate } = useDateFormatter();
   const { settings } = useSettings();
   const { isAuthenticated } = useAuth();
   const pageRef = useRef<HTMLDivElement>(null);
@@ -469,7 +470,7 @@ export default function Home() {
                     <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--neutral-600)', lineHeight: 1.55 }}>{post.excerpt}</p>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: 'var(--neutral-400)', borderTop: '1px solid var(--neutral-100)', paddingTop: 12 }}>
                       <span>{post.author}</span>
-                      {post.publishedAt && <span>{new Date(post.publishedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}</span>}
+                      {post.publishedAt && <span>{fmtDate(post.publishedAt)}</span>}
                     </div>
                   </div>
                 </Card>

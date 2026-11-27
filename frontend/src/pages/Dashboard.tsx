@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { useCurrencySymbol } from '../context/SettingsContext';
+import { useCurrencySymbol, useDateFormatter } from '../context/SettingsContext';
 import { Badge, RdvStatus, Avatar, Card, Tabs } from '../components/ui';
 import { KpiCard, LineChart, Donut } from '../components/ui/charts';
 import Topbar from '../components/layout/Topbar';
@@ -146,6 +146,7 @@ export default function Dashboard() {
   const { user }   = useAuth();
   const navigate   = useNavigate();
   const currency   = useCurrencySymbol();
+  const { fmtDate } = useDateFormatter();
   const [chartPeriod,  setChartPeriod]  = useState<'7d'|'30d'|'90d'>('7d');
   const [chartStats,   setChartStats]   = useState<WeeklyStat[]>([]);
   const [chartLoading, setChartLoading] = useState(false);
@@ -572,7 +573,7 @@ export default function Dashboard() {
               : extra.consultations.map((c, i) => {
                   const patName = `${c.patient.user.firstName} ${c.patient.user.lastName}`;
                   const drName  = `Dr. ${c.doctor.user.lastName}`;
-                  const label   = new Date(c.date).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
+                  const label   = fmtDate(c.date);
                   return (
                     <div key={c._id} style={{ padding: '12px 20px', borderBottom: i < extra.consultations.length - 1 ? '1px solid var(--neutral-100)' : 'none', display: 'flex', gap: 12, alignItems: 'flex-start' }}>
                       <Avatar name={patName} size={32} />
@@ -607,7 +608,7 @@ export default function Dashboard() {
               )
               : extra.patients.map((p, i) => {
                   const name  = `${p.user.firstName} ${p.user.lastName}`;
-                  const since = new Date(p.createdAt).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+                  const since = fmtDate(p.createdAt);
                   return (
                     <div key={p._id} style={{ padding: '12px 20px', borderBottom: i < extra.patients.length - 1 ? '1px solid var(--neutral-100)' : 'none', display: 'flex', gap: 12, alignItems: 'center' }}>
                       <Avatar name={name} size={32} />

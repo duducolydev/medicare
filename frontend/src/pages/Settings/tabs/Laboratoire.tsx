@@ -3,7 +3,7 @@ import Button   from '../../../components/ui/Button';
 import Badge    from '../../../components/ui/Badge';
 import Icon     from '../../../components/ui/Icon';
 import {
-  getLabTests, createLabTest, updateLabTest, deleteLabTestEntry, permanentDeleteLabTest,
+  getLabTests, createLabTest, updateLabTest, permanentDeleteLabTest,
   type LabTest, type LabCategory,
 } from '../../../services/laboratory';
 import { confirmDelete } from '../../../lib/confirm';
@@ -358,7 +358,7 @@ export default function TabLaboratoire() {
           Afficher inactives
         </label>
 
-        <Button variant="primary" size="md" onClick={() => { setEditTest(null); setShowModal(true); }} iconLeft="plus">
+        <Button variant="primary" size="md" onClick={() => { setEditTest(null); setShowModal(true); }} icon="plus">
           Nouvelle analyse
         </Button>
       </div>

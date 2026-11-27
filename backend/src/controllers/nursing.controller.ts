@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { sendError } from '../middlewares/error.middleware';
 import { Admission }    from '../models/admission.model';
 import { VitalSign }    from '../models/vital-sign.model';
 import { CareTask }     from '../models/care-task.model';
@@ -36,7 +37,7 @@ export const getNursingStats = async (req: Request, res: Response) => {
     ]);
 
     res.json({ activePatients, tasksToday, tasksOverdue, transmissionsUrgent });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 // ── Patients hospitalisés (fiche de soins) ────────────────────────────────────
@@ -68,7 +69,7 @@ export const getActiveAdmissionsForNursing = async (req: Request, res: Response)
     }
 
     res.json({ patients: list });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 // ── Constantes ────────────────────────────────────────────────────────────────
@@ -79,7 +80,7 @@ export const getVitalSigns = async (req: Request, res: Response) => {
       .populate('recordedBy', 'firstName lastName role')
       .sort({ recordedAt: -1 });
     res.json({ vitals });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const createVitalSign = async (req: Request, res: Response) => {
@@ -99,7 +100,7 @@ export const createVitalSign = async (req: Request, res: Response) => {
 
     const populated = await VitalSign.findById(vital._id).populate('recordedBy', 'firstName lastName role');
     res.status(201).json({ vital: populated });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 // ── Soins / tâches ────────────────────────────────────────────────────────────
@@ -134,7 +135,7 @@ export const getCareTasks = async (req: Request, res: Response) => {
     }
 
     res.json({ tasks });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const createCareTask = async (req: Request, res: Response) => {
@@ -157,7 +158,7 @@ export const createCareTask = async (req: Request, res: Response) => {
 
     const populated = await CareTask.findById(task._id).populate(TASK_POPULATE as any);
     res.status(201).json({ task: populated });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const updateCareTask = async (req: Request, res: Response) => {
@@ -182,7 +183,7 @@ export const updateCareTask = async (req: Request, res: Response) => {
     await task.save();
     const populated = await CareTask.findById(task._id).populate(TASK_POPULATE as any);
     res.json({ task: populated });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const deleteCareTask = async (req: Request, res: Response) => {
@@ -190,7 +191,7 @@ export const deleteCareTask = async (req: Request, res: Response) => {
     const task = await CareTask.findByIdAndDelete(req.params.id);
     if (!task) return res.status(404).json({ message: 'Soin introuvable' });
     res.json({ message: 'Soin supprimé.' });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 // ── Transmissions inter-équipes ───────────────────────────────────────────────
@@ -222,7 +223,7 @@ export const getTransmissions = async (req: Request, res: Response) => {
       .limit(+limit);
 
     res.json({ transmissions, total, page: +page, totalPages: Math.ceil(total / +limit) });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const createTransmission = async (req: Request, res: Response) => {
@@ -258,7 +259,7 @@ export const createTransmission = async (req: Request, res: Response) => {
     }
 
     res.status(201).json({ transmission: populated });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const deleteTransmission = async (req: Request, res: Response) => {
@@ -271,5 +272,5 @@ export const deleteTransmission = async (req: Request, res: Response) => {
     }
     await transmission.deleteOne();
     res.json({ message: 'Transmission supprimée.' });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };

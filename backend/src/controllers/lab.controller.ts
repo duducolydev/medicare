@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { nextSequence, maxExistingSeq } from '../models/counter.model';
 import { LabTest }    from '../models/lab-test.model';
 import { LabRequest } from '../models/lab-request.model';
 import { Doctor }     from '../models/doctor.model';
@@ -82,9 +83,9 @@ export const permanentDeleteLabTest = async (req: Request, res: Response, next: 
 // ── Demandes ──────────────────────────────────────────────────────────────────
 
 async function nextRequestNumber(): Promise<string> {
-  const year  = new Date().getFullYear();
-  const count = await LabRequest.countDocuments();
-  return `REQ-${year}-${String(count + 1).padStart(4, '0')}`;
+  const year   = new Date().getFullYear();
+  const prefix = `REQ-${year}-`;
+  return nextSequence('lab-request:' + year, prefix, 4, () => maxExistingSeq(LabRequest, 'requestNumber', prefix));
 }
 
 // GET /lab/requests
@@ -241,16 +242,33 @@ export const saveTestResults = async (req: Request, res: Response, next: NextFun
           'lab_result',
           'Résultats d\'analyses disponibles',
           `Vos résultats sont prêts : ${testNames}`,
-          '/analyses',
+          '/portal',                     // le patient n'a accès qu'à son portail
         ).catch(() => {});
       }
-      pushToRoles(
-        ['admin', 'staff'],
-        'lab_result',
-        'Résultats d\'analyses saisis',
-        `${testNames} — ${patUser?.firstName ?? ''} ${patUser?.lastName ?? ''}`.trim(),
-        '/analyses',
-      ).catch(() => {});
+      // Prévenir le médecin prescripteur plutôt que tout le personnel :
+      // le nom du patient ne doit pas circuler au-delà des soignants concernés
+      const prescriberUserId = (populated as any)?.doctor?.user?._id
+        ?? (populated as any)?.doctor?.user;
+      if (prescriberUserId) {
+        pushNotif(
+          prescriberUserId.toString(),
+          'lab_result',
+          'Résultats d\'analyses disponibles',
+          `${testNames} — ${patUser?.firstName ?? ''} ${patUser?.lastName ?? ''}`.trim(),
+          '/laboratoire',
+        ).catch(() => {});
+      }
+      // Celui qui a saisi la demande (secrétaire, infirmier…), s'il est distinct
+      const requesterId = (populated as any)?.requestedBy?._id?.toString();
+      if (requesterId && requesterId !== prescriberUserId?.toString() && requesterId !== req.user!.id) {
+        pushNotif(
+          requesterId,
+          'lab_result',
+          'Résultats d\'analyses saisis',
+          `${testNames} — ${patUser?.firstName ?? ''} ${patUser?.lastName ?? ''}`.trim(),
+          '/laboratoire',
+        ).catch(() => {});
+      }
     }
 
     res.json({ request: populated });

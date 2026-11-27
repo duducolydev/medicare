@@ -15,7 +15,7 @@ export interface CreatePatientPayload {
   chronicConditions?: string[];
   doctors?:          string[];
   notes?:            string;
-  insurance?:        { provider: string; memberId: string; coverage: number; expiryDate?: string };
+  insurance?:        { provider: string; memberId: string; coverage: number; expiryDate?: string; insurer?: string };
   address?:          { street?: string; city: string; region?: string; country: string };
   emergencyContact?: { name: string; phone: string; relationship: string };
   isVip?:            boolean;

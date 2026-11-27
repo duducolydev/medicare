@@ -24,6 +24,7 @@ export function startReminderScheduler(): void {
 
       if (appointments.length === 0) return;
 
+      let skipped = 0;
       const settings = await Settings.findOne();
       const clinicName = settings?.structureName ?? 'MediCare 360';
       const currency   = settings?.currency ?? 'FCFA';
@@ -36,6 +37,13 @@ export function startReminderScheduler(): void {
           const docUser = docDoc?.user;
 
           if (!patUser?.email) continue;
+
+          // Ne jamais relancer un patient décédé : on neutralise le rappel.
+          if (patDoc?.deceased?.date) {
+            await Appointment.findByIdAndUpdate(appt._id, { reminderSent: true });
+            skipped++;
+            continue;
+          }
 
           await sendAppointmentReminder({
             to:         patUser.email,
@@ -58,11 +66,46 @@ export function startReminderScheduler(): void {
         }
       }
 
-      console.log(`[Scheduler] ${appointments.length} rappel(s) envoyé(s)`);
+      const sent = appointments.length - skipped;
+      console.log(`[Scheduler] ${sent} rappel(s) envoyé(s)${skipped ? ` · ${skipped} ignoré(s) (patient décédé)` : ''}`);
     } catch (err) {
       console.error('[Scheduler] Erreur cron rappels:', err);
     }
   });
 
   console.log('[Scheduler] Cron rappels 24h démarré (toutes les heures)');
+}
+
+/**
+ * Rapports mensuels automatiques.
+ *
+ * Le 1er du mois, l'activité et les recettes du mois écoulé sont archivées :
+ * la direction retrouve un état figé sans avoir à penser à le générer, et les
+ * chiffres ne bougent plus si une facture est corrigée ensuite.
+ */
+export function startMonthlyReportScheduler(): void {
+  cron.schedule('0 3 1 * *', async () => {
+    try {
+      const settings = await Settings.findOne().select('modules').lean();
+      if ((settings as any)?.modules?.rapports === false) return;
+
+      const now  = new Date();
+      const from = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const to   = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
+
+      const { generateReport } = await import('./report.service');
+      for (const type of ['activite', 'recettes'] as const) {
+        try {
+          await generateReport(type, { from, to, filters: {} }, { scheduled: true });
+        } catch (err) {
+          console.error(`[Scheduler] Rapport mensuel ${type} non généré :`, err);
+        }
+      }
+      console.log(`[Scheduler] Rapports mensuels archivés (${from.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })})`);
+    } catch (err) {
+      console.error('[Scheduler] Erreur cron rapports mensuels:', err);
+    }
+  }, { timezone: 'Africa/Dakar' });
+
+  console.log('[Scheduler] Rapports mensuels programmés (le 1er à 03h00 Dakar)');
 }

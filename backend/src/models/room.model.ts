@@ -18,6 +18,8 @@ export interface IRoom extends Document {
   status:     RoomStatus;
   beds:       IBed[];
   notes?:     string;
+  /** Tarif journalier du séjour, utilisé pour facturer l'hospitalisation (0 = non facturé) */
+  dailyRate:  number;
 }
 
 const BedSchema = new Schema<IBed>({
@@ -33,6 +35,7 @@ const RoomSchema = new Schema<IRoom>({
   type:       { type: String, enum: ['standard', 'private', 'icu', 'maternity', 'observation'], default: 'standard' },
   status:     { type: String, enum: ['available', 'partial', 'full', 'maintenance', 'reserved'], default: 'available' },
   beds:       { type: [BedSchema], default: [{ number: 'A', status: 'available' }] },
+  dailyRate:  { type: Number, default: 0, min: 0 },
   notes:      { type: String, trim: true },
 }, { timestamps: true });
 

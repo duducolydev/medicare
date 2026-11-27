@@ -5,9 +5,10 @@ import http from 'http';
 import { Server as SocketIOServer } from 'socket.io';
 import app from './app';
 import { connectDatabase } from './config/database';
-import { startReminderScheduler } from './services/scheduler.service';
+import { startReminderScheduler, startMonthlyReportScheduler } from './services/scheduler.service';
 import { scheduleBackups } from './services/backup.service';
 import { setupMessagingSocket } from './socket/messaging.socket';
+import { syncRolePermissions } from './models/role.model';
 
 const PORT = process.env.PORT || 5000;
 
@@ -24,13 +25,17 @@ const io = new SocketIOServer(httpServer, {
 setupMessagingSocket(io);
 
 connectDatabase()
-  .then(() => {
+  .then(async () => {
+    // Ajoute aux rôles existants les modules nouvellement soumis aux permissions
+    await syncRolePermissions().catch(err => console.error('⚠️  Sync permissions:', err));
+
     httpServer.listen(PORT, () => {
       console.log(`🚀 MediCare API → http://localhost:${PORT}`);
       console.log(`🔌 Socket.IO actif`);
       console.log(`📦 Environnement : ${process.env.NODE_ENV}`);
     });
     startReminderScheduler();
+    startMonthlyReportScheduler();
     scheduleBackups();
   })
   .catch((err) => {

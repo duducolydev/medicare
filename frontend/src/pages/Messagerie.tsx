@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
+import { useDateFormatter } from '../context/SettingsContext';
 import {
   getConversations, getOrCreateDirect, createGroup,
   getMessages, getAvailableUsers,
@@ -9,19 +10,6 @@ import {
 import { useMessagingSocket } from '../hooks/useMessagingSocket';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-function fmtTime(d: string) {
-  const date = new Date(d);
-  const now  = new Date();
-  const diff  = now.getDate() - date.getDate();
-  if (diff === 0) return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-  if (diff === 1) return 'Hier';
-  return date.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
-}
-
-function fmtFull(d: string) {
-  return new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-}
 
 function getInitials(u: { firstName?: string; lastName?: string }) {
   const f = u.firstName?.[0] ?? '?';
@@ -176,6 +164,7 @@ const NewConvModal: React.FC<{
 const MessageBubble: React.FC<{
   msg: MsgMessage; isMe: boolean; showAvatar: boolean; meId: string;
 }> = ({ msg, isMe, showAvatar, meId }) => {
+  const { fmtTime } = useDateFormatter();
   const isRead = msg.readBy.some(r => r.user !== meId);
   return (
     <div style={{ display: 'flex', flexDirection: isMe ? 'row-reverse' : 'row', alignItems: 'flex-end', gap: 8, marginBottom: 2 }}>
@@ -193,7 +182,7 @@ const MessageBubble: React.FC<{
           {msg.deleted ? <em style={{ opacity: 0.6 }}>Message supprimé</em> : msg.content}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2, paddingRight: isMe ? 2 : 0, paddingLeft: isMe ? 0 : 2 }}>
-          <span style={{ fontSize: 10.5, color: 'var(--neutral-400)' }}>{fmtFull(msg.createdAt)}</span>
+          <span style={{ fontSize: 10.5, color: 'var(--neutral-400)' }}>{fmtTime(msg.createdAt)}</span>
           {isMe && <span style={{ fontSize: 11, color: isRead ? '#22c55e' : 'var(--neutral-300)' }}>✓✓</span>}
         </div>
       </div>
@@ -329,6 +318,14 @@ const ChatWindow: React.FC<{
 // ── Page principale ───────────────────────────────────────────────────────────
 
 export default function Messagerie() {
+  const { fmtDate, fmtTime } = useDateFormatter();
+  const relativeTime = (d: string) => {
+    const date = new Date(d);
+    const diff = new Date().getDate() - date.getDate();
+    if (diff === 0) return fmtTime(date);
+    if (diff === 1) return 'Hier';
+    return fmtDate(date);
+  };
   const { user, token } = useAuth();
   const meId = user?._id ?? '';
 
@@ -348,10 +345,18 @@ export default function Messagerie() {
 
   const handleNewMessage = useCallback((conversationId: string, message: MsgMessage) => {
     if (conversationId === activeConvId) {
-      setMessages(prev => [...prev, message]);
+      setMessages(prev => {
+        if (prev.some(m => m._id === message._id)) return prev;
+        return [...prev, message];
+      });
     }
     setConversations(prev => prev.map(c => c._id === conversationId
-      ? { ...c, lastActivity: message.createdAt, unreadCount: c._id === activeConvId ? 0 : c.unreadCount + 1 }
+      ? {
+          ...c,
+          lastMessage:  { _id: message._id, content: message.content, sender: message.sender._id, createdAt: message.createdAt, deleted: message.deleted },
+          lastActivity: message.createdAt,
+          unreadCount:  c._id === activeConvId ? 0 : c.unreadCount + 1,
+        }
       : c
     ).sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime()));
   }, [activeConvId]);
@@ -402,7 +407,11 @@ export default function Messagerie() {
     setLoadingMsgs(true);
     try {
       const msgs = await getMessages(convId);
-      setMessages(msgs);
+      // Fusionner avec les messages arrivés via socket pendant le chargement HTTP
+      setMessages(prev => {
+        const httpIds = new Set(msgs.map(m => m._id));
+        return [...msgs, ...prev.filter(m => !httpIds.has(m._id))];
+      });
       markRead(convId);
       setConversations(prev => prev.map(c => c._id === convId ? { ...c, unreadCount: 0 } : c));
     } finally { setLoadingMsgs(false); }
@@ -495,7 +504,7 @@ export default function Messagerie() {
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 2 }}>
                           <span style={{ fontWeight: c.unreadCount > 0 ? 700 : 600, fontSize: 13.5, color: 'var(--neutral-900)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '65%' }}>{title}</span>
-                          {c.lastMessage && <span style={{ fontSize: 11, color: 'var(--neutral-400)', flexShrink: 0 }}>{fmtTime(c.lastActivity)}</span>}
+                          {c.lastMessage && <span style={{ fontSize: 11, color: 'var(--neutral-400)', flexShrink: 0 }}>{relativeTime(c.lastActivity)}</span>}
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                           <span style={{ fontSize: 12.5, color: c.unreadCount > 0 ? 'var(--neutral-700)' : 'var(--neutral-400)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, fontWeight: c.unreadCount > 0 ? 600 : 400 }}>

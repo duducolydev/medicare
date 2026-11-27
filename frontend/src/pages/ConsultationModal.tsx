@@ -6,6 +6,7 @@ import {
   createConsultation, getConsultationByAppointment,
   type PrescriptionRow, type ConsultationVitals,
 } from '../services/consultations';
+import { getDrugs, type Drug } from '../services/pharmacy';
 import type { AgendaAppointment } from '../services/agenda';
 import type { PatientDocument } from '../types';
 
@@ -85,19 +86,77 @@ const VitalsGrid: React.FC<{
 
 // ── Prescriptions ─────────────────────────────────────────────────────────────
 
+/**
+ * Champ « Médicament » relié au catalogue Pharmacie.
+ * Choisir une entrée du catalogue permet de délivrer l'ordonnance sans ressaisie.
+ * La saisie libre reste possible pour un produit hors catalogue.
+ */
+const DrugPicker: React.FC<{
+  value: string;
+  drugId?: string | null;
+  catalog: Drug[];
+  onPick: (drug: Drug) => void;
+  onFreeText: (text: string) => void;
+}> = ({ value, drugId, catalog, onPick, onFreeText }) => {
+  const [open, setOpen] = useState(false);
+  const q = value.trim().toLowerCase();
+  const matches = q.length < 2 ? [] : catalog
+    .filter(d => d.name.toLowerCase().includes(q) || (d.brandName ?? '').toLowerCase().includes(q))
+    .slice(0, 6);
+
+  return (
+    <div style={{ position: 'relative' }}>
+      <label style={{ fontSize: 10.5, fontWeight: 600, color: '#9ca3af', display: 'block', marginBottom: 4 }}>
+        Médicament *
+        {drugId
+          ? <span style={{ color: '#16a34a', fontWeight: 700, marginLeft: 6 }}>· catalogue</span>
+          : value.trim() ? <span style={{ color: '#d97706', fontWeight: 700, marginLeft: 6 }}>· hors catalogue</span> : null}
+      </label>
+      <input value={value}
+        onChange={e => { onFreeText(e.target.value); setOpen(true); }}
+        onFocus={e => { inputFocus(e); setOpen(true); }}
+        onBlur={e => { inputBlur(e); setTimeout(() => setOpen(false), 150); }}
+        placeholder="Amoxicilline 500 mg"
+        style={{ ...inputStyle, padding: '7px 10px', fontSize: 12.5 }}
+      />
+      {open && matches.length > 0 && (
+        <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 30, background: 'white', border: '1.5px solid #e5e7eb', borderRadius: 10, marginTop: 3, boxShadow: '0 8px 24px rgba(0,0,0,0.12)', overflow: 'hidden' }}>
+          {matches.map(d => (
+            <button key={d._id} type="button"
+              onMouseDown={e => { e.preventDefault(); onPick(d); setOpen(false); }}
+              style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 10px', border: 'none', background: 'white', cursor: 'pointer', fontSize: 12.5, fontFamily: 'inherit' }}>
+              <span style={{ fontWeight: 600, color: '#111827' }}>{d.name}</span>
+              {d.dosage && <span style={{ color: '#6b7280' }}> {d.dosage}</span>}
+              <span style={{ color: '#9ca3af', fontSize: 11 }}> · {d.formLabel ?? d.form}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 const PrescriptionsEditor: React.FC<{
   rows: PrescriptionRow[];
   onChange: (rows: PrescriptionRow[]) => void;
-}> = ({ rows, onChange }) => {
-  const set = (i: number, k: keyof PrescriptionRow, v: string) => {
+  catalog: Drug[];
+}> = ({ rows, onChange, catalog }) => {
+  const set = (i: number, k: keyof PrescriptionRow, v: string | number | null) => {
     const next = [...rows];
     next[i] = { ...next[i], [k]: v };
+    onChange(next);
+  };
+  const patch = (i: number, values: Partial<PrescriptionRow>) => {
+    const next = [...rows];
+    next[i] = { ...next[i], ...values };
     onChange(next);
   };
 
   return (
     <div>
-      {rows.map((row, i) => (
+      {rows.map((row, i) => {
+        const drugId = typeof row.drug === 'object' && row.drug ? row.drug._id : (row.drug as string | undefined);
+        return (
         <div key={i} style={{ border: '1.5px solid #e5e7eb', borderRadius: 12, padding: '12px 14px', marginBottom: 10, background: '#fafafa', position: 'relative' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
             <span style={{ fontSize: 11.5, fontWeight: 700, color: '#6b7280' }}>MÉDICAMENT {i + 1}</span>
@@ -108,21 +167,42 @@ const PrescriptionsEditor: React.FC<{
               </button>
             )}
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr', gap: 8, marginBottom: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr 0.7fr', gap: 8, marginBottom: 8 }}>
+            <DrugPicker
+              value={row.medication ?? ''}
+              drugId={drugId}
+              catalog={catalog}
+              onPick={d => patch(i, {
+                medication: `${d.name}${d.dosage ? ` ${d.dosage}` : ''}`,
+                drug: d._id,
+                quantity: row.quantity ?? 1,
+              })}
+              // Saisie manuelle : on détache la ligne du catalogue
+              onFreeText={text => patch(i, { medication: text, drug: null })}
+            />
             {([
-              { k: 'medication', l: 'Médicament *', p: 'Amoxicilline 500 mg' },
               { k: 'dosage',     l: 'Posologie *',   p: '1 cp × 3/j' },
               { k: 'frequency',  l: 'Fréquence',     p: '3 fois par jour' },
               { k: 'duration',   l: 'Durée',         p: '7 jours' },
             ] as { k: keyof PrescriptionRow; l: string; p: string }[]).map(f => (
               <div key={f.k}>
                 <label style={{ fontSize: 10.5, fontWeight: 600, color: '#9ca3af', display: 'block', marginBottom: 4 }}>{f.l}</label>
-                <input value={row[f.k] ?? ''} onChange={e => set(i, f.k, e.target.value)}
+                <input value={(row[f.k] as string) ?? ''} onChange={e => set(i, f.k, e.target.value)}
                   placeholder={f.p} onFocus={inputFocus} onBlur={inputBlur}
                   style={{ ...inputStyle, padding: '7px 10px', fontSize: 12.5 }}
                 />
               </div>
             ))}
+            {/* Quantité : nécessaire pour délivrer depuis l'ordonnance */}
+            <div>
+              <label style={{ fontSize: 10.5, fontWeight: 600, color: '#9ca3af', display: 'block', marginBottom: 4 }}>Qté</label>
+              <input type="number" min={1} value={row.quantity ?? ''}
+                onChange={e => set(i, 'quantity', e.target.value ? Number(e.target.value) : null)}
+                disabled={!drugId} title={drugId ? 'Quantité à délivrer' : 'Choisissez un médicament du catalogue'}
+                placeholder="—" onFocus={inputFocus} onBlur={inputBlur}
+                style={{ ...inputStyle, padding: '7px 10px', fontSize: 12.5, background: drugId ? 'white' : '#f3f4f6' }}
+              />
+            </div>
           </div>
           <div>
             <label style={{ fontSize: 10.5, fontWeight: 600, color: '#9ca3af', display: 'block', marginBottom: 4 }}>Instructions (optionnel)</label>
@@ -132,7 +212,8 @@ const PrescriptionsEditor: React.FC<{
             />
           </div>
         </div>
-      ))}
+        );
+      })}
       <button type="button" onClick={() => onChange([...rows, { ...EMPTY_RX }])}
         style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '8px 14px', borderRadius: 10, border: '1.5px dashed #d1d5db', background: 'white', cursor: 'pointer', fontSize: 13, color: '#374151', fontWeight: 600, width: '100%', justifyContent: 'center' }}>
         <Icon name="plus" size={13} color="#6b7280"/>
@@ -203,6 +284,12 @@ export default function ConsultationModal({ appt, onClose, onSaved, variant = 'm
   const [diagnosis,      setDiagnosis]      = useState('');
   const [treatment,      setTreatment]      = useState('');
   const [prescriptions,  setPrescriptions]  = useState<PrescriptionRow[]>([{ ...EMPTY_RX }]);
+  // Catalogue Pharmacie, pour relier les ordonnances aux médicaments en stock.
+  // Échec silencieux : la prescription en texte libre reste possible.
+  const [drugCatalog,    setDrugCatalog]    = useState<Drug[]>([]);
+  useEffect(() => {
+    getDrugs().then(r => setDrugCatalog(r.drugs ?? [])).catch(() => setDrugCatalog([]));
+  }, []);
   const [notes,          setNotes]          = useState('');
   const [followUpDate,   setFollowUpDate]   = useState('');
   const [docType,        setDocType]        = useState<'consultation' | 'teleconsultation'>('consultation');
@@ -239,7 +326,13 @@ export default function ConsultationModal({ appt, onClose, onSaved, variant = 'm
 
     setError(''); setSaving(true);
     try {
-      const cleanRx = prescriptions.filter(p => p.medication.trim() && p.dosage.trim() && p.duration.trim());
+      const cleanRx = prescriptions
+        .filter(p => p.medication.trim() && p.dosage.trim() && p.duration.trim())
+        .map(p => ({
+          ...p,
+          // N'envoyer que l'identifiant du médicament, jamais l'objet peuplé
+          drug: typeof p.drug === 'object' && p.drug ? p.drug._id : (p.drug || undefined),
+        }));
       const { consultation, documents } = await createConsultation({
         appointmentId:  appt._id,
         type:           docType,
@@ -385,7 +478,7 @@ export default function ConsultationModal({ appt, onClose, onSaved, variant = 'm
             {/* Prescriptions */}
             <section>
               <SL icon="pill" label="Ordonnance" color="#059669" bg="#f0fdf4"/>
-              <PrescriptionsEditor rows={prescriptions} onChange={setPrescriptions}/>
+              <PrescriptionsEditor rows={prescriptions} onChange={setPrescriptions} catalog={drugCatalog}/>
             </section>
 
             {/* Notes + suivi */}

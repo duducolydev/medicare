@@ -10,6 +10,32 @@ import { Settings } from '../models/settings.model';
 import { sendAppointmentConfirmation, sendTeleconsultLink } from '../services/email.service';
 import { pushNotif, pushToRoles } from '../services/notification.service';
 import { addSSEClient, removeSSEClient, emitToPatient } from '../services/sse.service';
+import { assertPatientAlive } from '../services/patient-death.service';
+
+/** Pour un compte patient : _id de son dossier patient (null pour les autres rôles). */
+async function ownPatientId(req: Request): Promise<string | null> {
+  if (req.user!.role !== 'patient') return null;
+  const pat = await Patient.findOne({ user: req.user!.id }).select('_id');
+  if (!pat) throw new AppError('Profil patient introuvable.', 404);
+  return (pat._id as any).toString();
+}
+
+/** Un patient n'accède qu'à ses propres rendez-vous. */
+async function assertPatientOwns(req: Request, appointment: { patient: unknown }): Promise<void> {
+  const own = await ownPatientId(req);
+  if (!own) return;
+  const apptPatient = (appointment.patient as any)?._id?.toString() ?? String(appointment.patient);
+  if (apptPatient !== own) throw new AppError('Accès non autorisé.', 403);
+}
+
+/** Un médecin ne modifie que ses propres rendez-vous. */
+async function assertDoctorOwns(req: Request, appointment: { doctor: unknown }): Promise<void> {
+  if (req.user!.role !== 'doctor') return;
+  const doc = await Doctor.findOne({ user: req.user!.id }).select('_id');
+  const apptDoctor = (appointment.doctor as any)?._id?.toString() ?? String(appointment.doctor);
+  if (!doc || apptDoctor !== (doc._id as any).toString())
+    throw new AppError('Vous ne pouvez modifier que vos propres rendez-vous.', 403);
+}
 
 const populateOptions = [
   { path: 'patient', populate: { path: 'user', select: 'firstName lastName phone' } },
@@ -34,6 +60,9 @@ export const getAppointments = async (req: Request, res: Response, next: NextFun
     if (doctor) filter.doctor = doctor;
     if (patient) filter.patient = patient;
     if (status) filter.status = status;
+    // Un patient ne voit que ses propres rendez-vous, quel que soit le filtre demandé
+    const own = await ownPatientId(req);
+    if (own) filter.patient = own;
     if (myAppointments === 'true' && req.user!.role === 'doctor') {
       const { Doctor } = await import('../models/doctor.model');
       const doc = await Doctor.findOne({ user: req.user!.id });
@@ -51,13 +80,22 @@ export const getAppointmentById = async (req: Request, res: Response, next: Next
   try {
     const appointment = await Appointment.findById(req.params.id).populate(populateOptions);
     if (!appointment) throw new AppError('Rendez-vous introuvable.', 404);
+    await assertPatientOwns(req, appointment);
     res.json({ appointment });
   } catch (err) { next(err); }
 };
 
 export const createAppointment = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const appointment = await Appointment.create(req.body);
+    const data = { ...req.body };
+    // Un patient ne réserve que pour lui-même et ne fixe pas le statut
+    const own = await ownPatientId(req);
+    if (own) {
+      data.patient = own;
+      delete data.status; delete data.cancelledBy; delete data.cancelledReason;
+    }
+    await assertPatientAlive(data.patient, 'La prise de rendez-vous');
+    const appointment = await Appointment.create(data);
     await appointment.populate(populateOptions);
     res.status(201).json({ appointment });
 
@@ -132,12 +170,7 @@ export const updateAppointmentStatus = async (req: Request, res: Response, next:
     if (!appointment) throw new AppError('Rendez-vous introuvable.', 404);
 
     // Le médecin ne peut modifier que ses propres RDV
-    if (req.user!.role === 'doctor') {
-      const { Doctor } = await import('../models/doctor.model');
-      const doc = await Doctor.findOne({ user: req.user!.id });
-      if (!doc || (appointment.doctor as any)._id.toString() !== (doc._id as any).toString())
-        throw new AppError('Vous ne pouvez modifier que vos propres rendez-vous.', 403);
-    }
+    await assertDoctorOwns(req, appointment);
 
     appointment.set({ status, ...(cancelledReason ? { cancelledReason } : {}) });
     await appointment.save();
@@ -168,12 +201,18 @@ export const updateAppointmentStatus = async (req: Request, res: Response, next:
 
 export const cancelAppointment = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
+    const existing = await Appointment.findById(req.params.id).select('patient doctor status');
+    if (!existing) throw new AppError('Rendez-vous introuvable.', 404);
+    // Patient : uniquement ses RDV ; médecin : uniquement les siens
+    await assertPatientOwns(req, existing);
+    await assertDoctorOwns(req, existing);
+    if (existing.status === 'completed') throw new AppError('Un rendez-vous terminé ne peut pas être annulé.', 400);
+
     const appointment = await Appointment.findByIdAndUpdate(
       req.params.id,
       { status: 'cancelled', cancelledBy: req.user!.role, cancelledReason: req.body.reason },
       { new: true }
     );
-    if (!appointment) throw new AppError('Rendez-vous introuvable.', 404);
     res.json({ appointment });
   } catch (err) { next(err); }
 };
@@ -416,8 +455,15 @@ export const getPatientJitsiToken = async (req: Request, res: Response, next: Ne
 // GET /appointments/events?patientId=:id
 // Le token est validé par le middleware authenticate ; patientId permet le routage.
 
-export const getAppointmentEvents = (req: Request, res: Response): void => {
-  const patientId = String(req.query.patientId ?? req.user!.id);
+export const getAppointmentEvents = async (req: Request, res: Response): Promise<void> => {
+  // Un patient ne peut s'abonner qu'à ses propres événements
+  let patientId: string;
+  try {
+    patientId = (await ownPatientId(req)) ?? String(req.query.patientId ?? req.user!.id);
+  } catch {
+    res.status(404).json({ message: 'Profil patient introuvable.' });
+    return;
+  }
 
   res.setHeader('Content-Type',  'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');

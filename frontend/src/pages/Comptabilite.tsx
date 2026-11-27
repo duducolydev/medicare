@@ -1,37 +1,36 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import { Badge, Button } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
+import { useCurrencySymbol, useDateFormatter } from '../context/SettingsContext';
 import { api } from '../services/api';
 import {
   getStats, getSummary, getTransactions, createTransaction, updateTransaction, deleteTransaction,
   type Transaction, type TransactionType, type PaymentMethod, type TransactionStatus,
   type AccountingStats, type MonthlySummary,
   INCOME_CATEGORIES, EXPENSE_CATEGORIES, PAYMENT_METHOD_LABEL,
+  MANUAL_PAYMENT_METHODS, SOURCE_MODULE_LABEL,
 } from '../services/accounting';
 import { confirmAction, confirmDelete } from '../lib/confirm';
 
 // ── Types locaux ──────────────────────────────────────────────────────────────
 
-type PatEntry  = { _id: string; patientNumber?: string; user: { firstName: string; lastName: string } };
+type PatEntry  = { _id: string; patientId?: string; user: { firstName: string; lastName: string } };
 type DocEntry  = { _id: string; specialty: string; user: { firstName: string; lastName: string } };
 type DeptEntry = { _id: string; name: string; code: string };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function fmtAmount(n: number): string {
-  return new Intl.NumberFormat('fr-FR').format(n) + ' FCFA';
+function fmtAmount(n: number, cur = 'FCFA'): string {
+  return new Intl.NumberFormat('fr-FR').format(n) + ' ' + cur;
 }
-function fmtAmountShort(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace('.0','').replace('.',',')} M FCFA`;
-  if (n >= 1_000)     return `${(n / 1_000).toFixed(0)} k FCFA`;
-  return `${n} FCFA`;
-}
-function fmtDate(d: string): string {
-  return new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+function fmtAmountShort(n: number, cur = 'FCFA'): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace('.0','').replace('.',',')} M ${cur}`;
+  if (n >= 1_000)     return `${(n / 1_000).toFixed(0)} k ${cur}`;
+  return `${n} ${cur}`;
 }
 
 const STATUS_TONE:  Record<TransactionStatus, string> = { pending: 'warning', validated: 'success', cancelled: 'neutral' };
@@ -39,6 +38,7 @@ const STATUS_LABEL: Record<TransactionStatus, string> = { pending: 'En attente',
 const PAYMENT_ICON: Record<PaymentMethod, string> = {
   cash: 'wallet', bank_transfer: 'building', check: 'file-text',
   orange_money: 'phone', wave: 'activity', card: 'id-card',
+  mobile_money: 'phone', insurance: 'shield', other: 'wallet',
 };
 
 // ── SearchableSelect ──────────────────────────────────────────────────────────
@@ -127,6 +127,7 @@ function StatCard({ label, value, icon, color, sub }: { label: string; value: st
 // ── Graphe bilan 6 mois ───────────────────────────────────────────────────────
 
 function BilanChart({ months }: { months: MonthlySummary[] }) {
+  const cur    = useCurrencySymbol();
   const maxVal = Math.max(...months.flatMap(m => [m.income, m.expense]), 1);
   const barH   = 140;
 
@@ -154,13 +155,13 @@ function BilanChart({ months }: { months: MonthlySummary[] }) {
           return (
             <div key={i} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
               <div style={{ width: '100%', display: 'flex', alignItems: 'flex-end', gap: 3, height: barH }}>
-                <div title={`Recettes : ${fmtAmount(m.income)}`} style={{ flex: 1, height: incH, background: '#16a34a', borderRadius: '4px 4px 0 0', minHeight: m.income > 0 ? 4 : 0, transition: 'height 0.4s ease' }}/>
-                <div title={`Dépenses : ${fmtAmount(m.expense)}`} style={{ flex: 1, height: expH, background: '#dc2626', borderRadius: '4px 4px 0 0', minHeight: m.expense > 0 ? 4 : 0, transition: 'height 0.4s ease' }}/>
+                <div title={`Recettes : ${fmtAmount(m.income, cur)}`} style={{ flex: 1, height: incH, background: '#16a34a', borderRadius: '4px 4px 0 0', minHeight: m.income > 0 ? 4 : 0, transition: 'height 0.4s ease' }}/>
+                <div title={`Dépenses : ${fmtAmount(m.expense, cur)}`} style={{ flex: 1, height: expH, background: '#dc2626', borderRadius: '4px 4px 0 0', minHeight: m.expense > 0 ? 4 : 0, transition: 'height 0.4s ease' }}/>
               </div>
               <div style={{ fontSize: 10.5, color: 'var(--neutral-500)', fontWeight: 600, textAlign: 'center' }}>{m.label}</div>
               {bal !== 0 && (
                 <div style={{ fontSize: 10, fontWeight: 700, color: bal >= 0 ? '#16a34a' : '#dc2626' }}>
-                  {bal >= 0 ? '+' : ''}{fmtAmountShort(Math.abs(bal))}
+                  {bal >= 0 ? '+' : ''}{fmtAmountShort(Math.abs(bal), cur)}
                 </div>
               )}
             </div>
@@ -174,6 +175,7 @@ function BilanChart({ months }: { months: MonthlySummary[] }) {
 // ── Répartition par catégorie ─────────────────────────────────────────────────
 
 function CategoryBreakdown({ transactions, type }: { transactions: Transaction[]; type: 'income' | 'expense' }) {
+  const cur = useCurrencySymbol();
   const fil = transactions.filter(t => t.type === type && t.status === 'validated');
   const totals: Record<string, number> = {};
   fil.forEach(t => { totals[t.category] = (totals[t.category] ?? 0) + t.amount; });
@@ -194,7 +196,7 @@ function CategoryBreakdown({ transactions, type }: { transactions: Transaction[]
             <div key={cat}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
                 <span style={{ fontSize: 12.5, color: 'var(--neutral-700)', fontWeight: 500 }}>{cat}</span>
-                <span style={{ fontSize: 12, fontWeight: 700, color }}>{fmtAmountShort(val)} <span style={{ color: 'var(--neutral-400)', fontWeight: 400 }}>({pct}%)</span></span>
+                <span style={{ fontSize: 12, fontWeight: 700, color }}>{fmtAmountShort(val, cur)} <span style={{ color: 'var(--neutral-400)', fontWeight: 400 }}>({pct}%)</span></span>
               </div>
               <div style={{ height: 6, background: 'var(--neutral-100)', borderRadius: 4 }}>
                 <div style={{ width: `${pct}%`, height: '100%', background: color, borderRadius: 4, opacity: 0.7 }}/>
@@ -214,6 +216,7 @@ function TransactionModal({ initial, patients, doctors, departments, onClose, on
   patients: PatEntry[]; doctors: DocEntry[]; departments: DeptEntry[];
   onClose: () => void; onSaved: (t: Transaction) => void;
 }) {
+  const cur = useCurrencySymbol();
   const [type, setType]           = useState<TransactionType>(initial?.type ?? 'income');
   const [category, setCategory]   = useState(initial?.category ?? '');
   const [description, setDesc]    = useState(initial?.description ?? '');
@@ -232,7 +235,7 @@ function TransactionModal({ initial, patients, doctors, departments, onClose, on
   const inp: React.CSSProperties = { width: '100%', padding: '9px 12px', borderRadius: 9, border: '1.5px solid var(--neutral-200)', fontSize: 13, boxSizing: 'border-box', fontFamily: 'inherit' };
   const categories = type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
 
-  const patOpts  = [{ value: '', label: '— Aucun —' }, ...patients.map(p => ({ value: p._id, label: `${p.user.firstName} ${p.user.lastName}`, sub: p.patientNumber }))];
+  const patOpts  = [{ value: '', label: '— Aucun —' }, ...patients.map(p => ({ value: p._id, label: `${p.user.firstName} ${p.user.lastName}`, sub: p.patientId }))];
   const docOpts  = [{ value: '', label: '— Aucun —' }, ...doctors.map(d => ({ value: d._id, label: `Dr. ${d.user.firstName} ${d.user.lastName}`, sub: d.specialty }))];
   const deptOpts = [{ value: '', label: '— Aucun —' }, ...departments.map(d => ({ value: d._id, label: d.name, sub: d.code }))];
 
@@ -292,7 +295,7 @@ function TransactionModal({ initial, patients, doctors, departments, onClose, on
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <div>
-              <label style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--neutral-700)', display: 'block', marginBottom: 5 }}>Montant (FCFA) *</label>
+              <label style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--neutral-700)', display: 'block', marginBottom: 5 }}>Montant ({cur}) *</label>
               <input type="number" value={amount} onChange={e => setAmount(e.target.value)} style={inp} min={0} placeholder="0"/>
             </div>
             <div>
@@ -304,7 +307,7 @@ function TransactionModal({ initial, patients, doctors, departments, onClose, on
           <div>
             <label style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--neutral-700)', display: 'block', marginBottom: 6 }}>Mode de paiement *</label>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {(Object.keys(PAYMENT_METHOD_LABEL) as PaymentMethod[]).map(m => (
+              {MANUAL_PAYMENT_METHODS.map(m => (
                 <button key={m} onClick={() => setMethod(m)} style={{ padding: '7px 12px', borderRadius: 8, cursor: 'pointer', border: `1.5px solid ${method===m ? 'var(--primary-400)' : 'var(--neutral-200)'}`, background: method===m ? 'var(--primary-50)' : 'white', color: method===m ? 'var(--primary-700)' : 'var(--neutral-600)', fontWeight: method===m ? 700 : 400, fontSize: 12, fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 5 }}>
                   <Icon name={PAYMENT_ICON[m]} size={12} color="currentColor"/>
                   {PAYMENT_METHOD_LABEL[m]}
@@ -374,6 +377,8 @@ function TransactionRow({ tx, isAdmin, patients, doctors, departments, onUpdate,
   patients: PatEntry[]; doctors: DocEntry[]; departments: DeptEntry[];
   onUpdate: (t: Transaction) => void; onDelete: (id: string) => void;
 }) {
+  const cur = useCurrencySymbol();
+  const { fmtDate } = useDateFormatter();
   const [loading,   setLoading]   = useState(false);
   const [deleting,  setDeleting]  = useState(false);
   const [editModal, setEditModal] = useState(false);
@@ -393,7 +398,7 @@ function TransactionRow({ tx, isAdmin, patients, doctors, departments, onUpdate,
     try { onUpdate(await updateTransaction(tx._id, { status: 'cancelled' })); } finally { setLoading(false); }
   };
   const handleDelete = async () => {
-    const ok = await confirmDelete(`Supprimer la transaction ?`, `${tx.description} — ${fmtAmount(tx.amount)}`);
+    const ok = await confirmDelete(`Supprimer la transaction ?`, `${tx.description} — ${fmtAmount(tx.amount, cur)}`);
     if (!ok) return;
     setDeleting(true);
     try { await deleteTransaction(tx._id); onDelete(tx._id); } catch { setDeleting(false); }
@@ -409,6 +414,13 @@ function TransactionRow({ tx, isAdmin, patients, doctors, departments, onUpdate,
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 2 }}>
           <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--neutral-900)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tx.description}</span>
           <Badge tone={STATUS_TONE[tx.status] as never} size="sm">{STATUS_LABEL[tx.status]}</Badge>
+          {tx.sourceModule && (
+            <span title={`Écriture générée automatiquement depuis ${SOURCE_MODULE_LABEL[tx.sourceModule]}`}
+              style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 6px', borderRadius: 5, background: 'var(--primary-50)', color: 'var(--primary-700)', display: 'flex', alignItems: 'center', gap: 3 }}>
+              <Icon name="refresh-cw" size={9} color="currentColor"/>
+              {SOURCE_MODULE_LABEL[tx.sourceModule]}
+            </span>
+          )}
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           <span style={{ fontSize: 11.5, padding: '2px 7px', borderRadius: 5, background: 'var(--neutral-100)', color: 'var(--neutral-600)', fontWeight: 600 }}>{tx.category}</span>
@@ -445,7 +457,7 @@ function TransactionRow({ tx, isAdmin, patients, doctors, departments, onUpdate,
       </div>
 
       <div style={{ textAlign: 'right', flexShrink: 0 }}>
-        <div style={{ fontSize: 15, fontWeight: 800, color }}>{isIncome ? '+' : '-'}{fmtAmount(tx.amount)}</div>
+        <div style={{ fontSize: 15, fontWeight: 800, color }}>{isIncome ? '+' : '-'}{fmtAmount(tx.amount, cur)}</div>
         <div style={{ fontSize: 10.5, color: 'var(--neutral-400)', marginTop: 1 }}>{tx.transactionNumber}</div>
       </div>
 
@@ -477,15 +489,20 @@ function TransactionRow({ tx, isAdmin, patients, doctors, departments, onUpdate,
 
 export default function Comptabilite() {
   const { user } = useAuth();
+  const cur      = useCurrencySymbol();
+  const { fmtDate } = useDateFormatter();
   const isAdmin  = user?.role === 'admin';
 
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [summary,      setSummary]      = useState<MonthlySummary[]>([]);
-  const [stats,        setStats]        = useState<AccountingStats | null>(null);
-  const [patients,     setPatients]     = useState<PatEntry[]>([]);
-  const [doctors,      setDoctors]      = useState<DocEntry[]>([]);
-  const [departments,  setDepartments]  = useState<DeptEntry[]>([]);
-  const [loading,      setLoading]      = useState(true);
+  const [transactions,  setTransactions]  = useState<Transaction[]>([]);
+  const [summary,       setSummary]       = useState<MonthlySummary[]>([]);
+  const [stats,         setStats]         = useState<AccountingStats | null>(null);
+  const [patients,      setPatients]      = useState<PatEntry[]>([]);
+  const [doctors,       setDoctors]       = useState<DocEntry[]>([]);
+  const [departments,   setDepartments]   = useState<DeptEntry[]>([]);
+  const [loading,       setLoading]       = useState(true);
+  const [txPage,        setTxPage]        = useState(1);
+  const [txTotal,       setTxTotal]       = useState(0);
+  const [txTotalPages,  setTxTotalPages]  = useState(1);
 
   const [tab,          setTab]          = useState<'transactions'|'bilan'>('transactions');
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -506,27 +523,48 @@ export default function Comptabilite() {
   const [filterCat,     setFilterCat]     = useState('');
   const [filterPayment, setFilterPayment] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [txRes, sumRes, s, patRes, docRes, depRes] = await Promise.all([
-        getTransactions(),
-        getSummary(),
-        getStats(),
-        api.get('/patients?limit=500'),
-        api.get('/doctors?limit=200'),
-        api.get('/departments'),
-      ]);
-      setTransactions(txRes.transactions);
+  // Charge les données de référence une seule fois
+  useEffect(() => {
+    Promise.all([
+      getSummary(),
+      getStats(),
+      api.get('/patients?limit=500'),
+      api.get('/doctors?limit=200'),
+      api.get('/departments'),
+    ]).then(([sumRes, s, patRes, docRes, depRes]) => {
       setSummary(sumRes.months);
       setStats(s);
       setPatients(patRes.data.patients ?? []);
       setDoctors(docRes.data.doctors ?? []);
       setDepartments(depRes.data.departments ?? []);
-    } finally { setLoading(false); }
+    });
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  // Charge les transactions avec pagination serveur + filtres serveur
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    getTransactions({
+      type:          filterType    || undefined,
+      status:        filterStatus  || undefined,
+      category:      filterCat     || undefined,
+      paymentMethod: filterPayment || undefined,
+      patient:       filterPatient || undefined,
+      doctor:        filterDoctor  || undefined,
+      department:    filterDept    || undefined,
+      dateFrom:      dateFrom      || undefined,
+      dateTo:        dateTo        || undefined,
+      page:          txPage,
+      limit:         50,
+    }).then(res => {
+      if (!cancelled) {
+        setTransactions(res.transactions);
+        setTxTotal(res.total);
+        setTxTotalPages(res.totalPages);
+      }
+    }).finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [txPage, filterType, filterStatus, filterCat, filterPayment, filterPatient, filterDoctor, filterDept, dateFrom, dateTo]);
 
   const handleUpdate = (t: Transaction) => setTransactions(prev => prev.map(x => x._id === t._id ? t : x));
   const handleDelete = (id: string)      => setTransactions(prev => prev.filter(x => x._id !== id));
@@ -535,41 +573,31 @@ export default function Comptabilite() {
     setSearch(''); setFilterType(''); setFilterStatus('');
     setDateFrom(''); setDateTo(''); setFilterPatient(''); setFilterDoctor('');
     setFilterDept(''); setFilterCat(''); setFilterPayment('');
+    setTxPage(1);
   };
 
-  const activeFilterCount = [search, filterType, filterStatus, dateFrom, dateTo, filterPatient, filterDoctor, filterDept, filterCat, filterPayment].filter(Boolean).length;
+  const activeFilterCount = [filterType, filterStatus, dateFrom, dateTo, filterPatient, filterDoctor, filterDept, filterCat, filterPayment].filter(Boolean).length;
 
+  // Filtres serveur gèrent type/status/cat/etc. — seule la recherche texte reste côté client
   const filtered = useMemo(() => {
-    let list = transactions;
-    if (filterType)    list = list.filter(t => t.type            === filterType);
-    if (filterStatus)  list = list.filter(t => t.status          === filterStatus);
-    if (filterCat)     list = list.filter(t => t.category        === filterCat);
-    if (filterPayment) list = list.filter(t => t.paymentMethod   === filterPayment);
-    if (filterPatient) list = list.filter(t => t.patient?._id    === filterPatient);
-    if (filterDoctor)  list = list.filter(t => t.doctor?._id     === filterDoctor);
-    if (filterDept)    list = list.filter(t => t.department?._id === filterDept);
-    if (dateFrom)      list = list.filter(t => new Date(t.date) >= new Date(dateFrom));
-    if (dateTo)        list = list.filter(t => new Date(t.date) <= new Date(dateTo + 'T23:59:59'));
-    if (search) {
-      const q = search.toLowerCase();
-      list = list.filter(t =>
-        t.description.toLowerCase().includes(q) ||
-        t.category.toLowerCase().includes(q) ||
-        t.transactionNumber.toLowerCase().includes(q) ||
-        (t.patient && `${t.patient.user.firstName} ${t.patient.user.lastName}`.toLowerCase().includes(q)) ||
-        (t.doctor  && `${t.doctor.user.firstName} ${t.doctor.user.lastName}`.toLowerCase().includes(q)) ||
-        (t.department?.name ?? '').toLowerCase().includes(q)
-      );
-    }
-    return list;
-  }, [transactions, filterType, filterStatus, filterCat, filterPayment, filterPatient, filterDoctor, filterDept, dateFrom, dateTo, search]);
+    if (!search) return transactions;
+    const q = search.toLowerCase();
+    return transactions.filter(t =>
+      t.description.toLowerCase().includes(q) ||
+      t.category.toLowerCase().includes(q) ||
+      t.transactionNumber.toLowerCase().includes(q) ||
+      (t.patient && `${t.patient.user.firstName} ${t.patient.user.lastName}`.toLowerCase().includes(q)) ||
+      (t.doctor  && `${t.doctor.user.firstName} ${t.doctor.user.lastName}`.toLowerCase().includes(q)) ||
+      (t.department?.name ?? '').toLowerCase().includes(q)
+    );
+  }, [transactions, search]);
 
   // ── Export PDF ──────────────────────────────────────────────────────────────
   const exportPDF = async () => {
     setExporting('pdf');
     try {
       const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-      const now = new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
+      const now = fmtDate(new Date());
 
       doc.setFontSize(18);
       doc.setFont('helvetica', 'bold');
@@ -585,7 +613,7 @@ export default function Comptabilite() {
         doc.setFontSize(8.5);
         doc.setFont('helvetica', 'bold');
         const startY = activeFilterCount > 0 ? 35 : 31;
-        doc.text(`Recettes (mois) : ${fmtAmount(stats.incomeMonth)}   Dépenses : ${fmtAmount(stats.expenseMonth)}   Solde : ${fmtAmount(stats.balance)}`, 14, startY);
+        doc.text(`Recettes (mois) : ${fmtAmount(stats.incomeMonth, cur)}   Dépenses : ${fmtAmount(stats.expenseMonth, cur)}   Solde : ${fmtAmount(stats.balance, cur)}`, 14, startY);
         doc.setFont('helvetica', 'normal');
       }
 
@@ -623,7 +651,7 @@ export default function Comptabilite() {
       const expenseTotal  = filtered.filter(t => t.type === 'expense' && t.status === 'validated').reduce((s, t) => s + t.amount, 0);
       doc.setFontSize(8.5);
       doc.setFont('helvetica', 'bold');
-      doc.text(`Total recettes (validées) : ${fmtAmount(incomeTotal)}   Total dépenses (validées) : ${fmtAmount(expenseTotal)}   Solde : ${fmtAmount(incomeTotal - expenseTotal)}`, 14, finalY + 6);
+      doc.text(`Total recettes (validées) : ${fmtAmount(incomeTotal, cur)}   Total dépenses (validées) : ${fmtAmount(expenseTotal, cur)}   Solde : ${fmtAmount(incomeTotal - expenseTotal, cur)}`, 14, finalY + 6);
 
       doc.save(`comptabilite-${new Date().toISOString().slice(0,10)}.pdf`);
     } finally { setExporting(null); }
@@ -639,7 +667,7 @@ export default function Comptabilite() {
         'Type':             t.type === 'income' ? 'Recette' : 'Dépense',
         'Catégorie':        t.category,
         'Description':      t.description,
-        'Montant (FCFA)':   t.amount,
+        [`Montant (${cur})`]: t.amount,
         'Mode de paiement': PAYMENT_METHOD_LABEL[t.paymentMethod],
         'Statut':           STATUS_LABEL[t.status],
         'Patient':          t.patient   ? `${t.patient.user.firstName} ${t.patient.user.lastName}`   : '',
@@ -663,7 +691,7 @@ export default function Comptabilite() {
         const incomeTotal  = filtered.filter(t => t.type === 'income'  && t.status === 'validated').reduce((s, t) => s + t.amount, 0);
         const expenseTotal = filtered.filter(t => t.type === 'expense' && t.status === 'validated').reduce((s, t) => s + t.amount, 0);
         const recap = XLSX.utils.aoa_to_sheet([
-          ['Indicateur', 'Valeur (FCFA)'],
+          ['Indicateur', `Valeur (${cur})`],
           ['Recettes ce mois (global)',    stats.incomeMonth],
           ['Dépenses ce mois (global)',    stats.expenseMonth],
           ['Solde net (global)',           stats.balance],
@@ -682,7 +710,7 @@ export default function Comptabilite() {
   };
 
   const pendingTotal   = transactions.filter(t => t.status === 'pending').reduce((s, t) => s + t.amount, 0);
-  const patOpts        = [{ value: '', label: '— Tous les patients —' }, ...patients.map(p => ({ value: p._id, label: `${p.user.firstName} ${p.user.lastName}`, sub: p.patientNumber }))];
+  const patOpts        = [{ value: '', label: '— Tous les patients —' }, ...patients.map(p => ({ value: p._id, label: `${p.user.firstName} ${p.user.lastName}`, sub: p.patientId }))];
   const docOpts        = [{ value: '', label: '— Tous les médecins —' }, ...doctors.map(d => ({ value: d._id, label: `Dr. ${d.user.firstName} ${d.user.lastName}`, sub: d.specialty }))];
   const deptOpts = [{ value: '', label: '— Tous les départements —' }, ...departments.map(d => ({ value: d._id, label: d.name, sub: d.code }))];
 
@@ -708,12 +736,12 @@ export default function Comptabilite() {
       {/* Stats */}
       {stats && (
         <div style={{ padding: '14px 28px 0', display: 'flex', gap: 10, flexWrap: 'wrap', flexShrink: 0 }}>
-          <StatCard label="Recettes ce mois"  value={fmtAmountShort(stats.incomeMonth)}  icon="arrow-up-right" color="#16a34a"/>
-          <StatCard label="Dépenses ce mois"  value={fmtAmountShort(stats.expenseMonth)} icon="arrow-right"    color="#dc2626"/>
-          <StatCard label="Solde net" value={fmtAmountShort(Math.abs(stats.balance))} icon="coins"
+          <StatCard label="Recettes ce mois"  value={fmtAmountShort(stats.incomeMonth, cur)}  icon="arrow-up-right" color="#16a34a"/>
+          <StatCard label="Dépenses ce mois"  value={fmtAmountShort(stats.expenseMonth, cur)} icon="arrow-right"    color="#dc2626"/>
+          <StatCard label="Solde net" value={fmtAmountShort(Math.abs(stats.balance), cur)} icon="coins"
             color={stats.balance >= 0 ? '#16a34a' : '#dc2626'} sub={stats.balance >= 0 ? 'Excédent' : 'Déficit'}/>
           <StatCard label="En attente" value={`${stats.pendingCount}`} icon="clock" color="var(--warning-600)"
-            sub={stats.pendingCount > 0 ? fmtAmountShort(pendingTotal) : undefined}/>
+            sub={stats.pendingCount > 0 ? fmtAmountShort(pendingTotal, cur) : undefined}/>
         </div>
       )}
 
@@ -721,7 +749,7 @@ export default function Comptabilite() {
       <div style={{ background: 'white', borderBottom: '1px solid var(--neutral-100)', padding: '0 28px', display: 'flex', marginTop: 10, flexShrink: 0 }}>
         {(['transactions','bilan'] as const).map(t => (
           <button key={t} onClick={() => setTab(t)} style={{ padding: '11px 20px', border: 'none', background: 'transparent', cursor: 'pointer', fontSize: 14, fontWeight: tab === t ? 700 : 500, color: tab === t ? 'var(--primary-700)' : 'var(--neutral-500)', borderBottom: tab === t ? '2.5px solid var(--primary-600)' : '2.5px solid transparent' }}>
-            {t === 'transactions' ? `Transactions (${transactions.length})` : 'Bilan mensuel'}
+            {t === 'transactions' ? `Transactions (${txTotal})` : 'Bilan mensuel'}
           </button>
         ))}
       </div>
@@ -739,14 +767,14 @@ export default function Comptabilite() {
             </div>
             <div style={{ display: 'flex', gap: 5 }}>
               {[{ v: '', l: 'Tout' }, { v: 'income', l: 'Recettes' }, { v: 'expense', l: 'Dépenses' }].map(f => (
-                <button key={f.v} onClick={() => setFilterType(f.v)} style={{ padding: '6px 14px', borderRadius: 20, border: `1.5px solid ${filterType===f.v ? 'var(--primary-400)' : 'var(--neutral-200)'}`, background: filterType===f.v ? 'var(--primary-50)' : 'white', color: filterType===f.v ? 'var(--primary-700)' : 'var(--neutral-600)', fontSize: 12.5, fontWeight: filterType===f.v ? 700 : 500, cursor: 'pointer' }}>
+                <button key={f.v} onClick={() => { setTxPage(1); setFilterType(f.v); }} style={{ padding: '6px 14px', borderRadius: 20, border: `1.5px solid ${filterType===f.v ? 'var(--primary-400)' : 'var(--neutral-200)'}`, background: filterType===f.v ? 'var(--primary-50)' : 'white', color: filterType===f.v ? 'var(--primary-700)' : 'var(--neutral-600)', fontSize: 12.5, fontWeight: filterType===f.v ? 700 : 500, cursor: 'pointer' }}>
                   {f.l}
                 </button>
               ))}
             </div>
             <div style={{ display: 'flex', gap: 5 }}>
               {[{ v: '', l: 'Tous statuts' }, { v: 'pending', l: 'En attente' }, { v: 'validated', l: 'Validées' }, { v: 'cancelled', l: 'Annulées' }].map(f => (
-                <button key={f.v} onClick={() => setFilterStatus(f.v)} style={{ padding: '6px 14px', borderRadius: 20, border: `1.5px solid ${filterStatus===f.v ? 'var(--neutral-400)' : 'var(--neutral-200)'}`, background: filterStatus===f.v ? 'var(--neutral-100)' : 'white', color: filterStatus===f.v ? 'var(--neutral-800)' : 'var(--neutral-600)', fontSize: 12.5, fontWeight: filterStatus===f.v ? 700 : 500, cursor: 'pointer' }}>
+                <button key={f.v} onClick={() => { setTxPage(1); setFilterStatus(f.v); }} style={{ padding: '6px 14px', borderRadius: 20, border: `1.5px solid ${filterStatus===f.v ? 'var(--neutral-400)' : 'var(--neutral-200)'}`, background: filterStatus===f.v ? 'var(--neutral-100)' : 'white', color: filterStatus===f.v ? 'var(--neutral-800)' : 'var(--neutral-600)', fontSize: 12.5, fontWeight: filterStatus===f.v ? 700 : 500, cursor: 'pointer' }}>
                   {f.l}
                 </button>
               ))}
@@ -771,29 +799,29 @@ export default function Comptabilite() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))', gap: 10, paddingTop: 4 }}>
               <div>
                 <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--neutral-400)', display: 'block', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Date de</label>
-                <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)}
+                <input type="date" value={dateFrom} onChange={e => { setTxPage(1); setDateFrom(e.target.value); }}
                   style={{ width: '100%', padding: '7px 10px', borderRadius: 8, border: `1.5px solid ${dateFrom ? 'var(--primary-400)' : 'var(--neutral-200)'}`, fontSize: 12.5, boxSizing: 'border-box' as const }}/>
               </div>
               <div>
                 <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--neutral-400)', display: 'block', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Date à</label>
-                <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)}
+                <input type="date" value={dateTo} onChange={e => { setTxPage(1); setDateTo(e.target.value); }}
                   style={{ width: '100%', padding: '7px 10px', borderRadius: 8, border: `1.5px solid ${dateTo ? 'var(--primary-400)' : 'var(--neutral-200)'}`, fontSize: 12.5, boxSizing: 'border-box' as const }}/>
               </div>
               <div>
                 <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--neutral-400)', display: 'block', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Patient</label>
-                <SearchableSelect options={patOpts} value={filterPatient} onChange={setFilterPatient}/>
+                <SearchableSelect options={patOpts} value={filterPatient} onChange={v => { setTxPage(1); setFilterPatient(v); }}/>
               </div>
               <div>
                 <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--neutral-400)', display: 'block', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Médecin</label>
-                <SearchableSelect options={docOpts} value={filterDoctor} onChange={setFilterDoctor}/>
+                <SearchableSelect options={docOpts} value={filterDoctor} onChange={v => { setTxPage(1); setFilterDoctor(v); }}/>
               </div>
               <div>
                 <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--neutral-400)', display: 'block', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Département</label>
-                <SearchableSelect options={deptOpts} value={filterDept} onChange={setFilterDept}/>
+                <SearchableSelect options={deptOpts} value={filterDept} onChange={v => { setTxPage(1); setFilterDept(v); }}/>
               </div>
               <div>
                 <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--neutral-400)', display: 'block', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Catégorie</label>
-                <select value={filterCat} onChange={e => setFilterCat(e.target.value)}
+                <select value={filterCat} onChange={e => { setTxPage(1); setFilterCat(e.target.value); }}
                   style={{ width: '100%', padding: '7px 10px', borderRadius: 8, border: `1.5px solid ${filterCat ? 'var(--primary-400)' : 'var(--neutral-200)'}`, fontSize: 12.5, background: 'white', boxSizing: 'border-box' as const }}>
                   <option value="">— Toutes —</option>
                   <optgroup label="Recettes">{INCOME_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}</optgroup>
@@ -802,7 +830,7 @@ export default function Comptabilite() {
               </div>
               <div>
                 <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--neutral-400)', display: 'block', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Mode paiement</label>
-                <select value={filterPayment} onChange={e => setFilterPayment(e.target.value)}
+                <select value={filterPayment} onChange={e => { setTxPage(1); setFilterPayment(e.target.value); }}
                   style={{ width: '100%', padding: '7px 10px', borderRadius: 8, border: `1.5px solid ${filterPayment ? 'var(--primary-400)' : 'var(--neutral-200)'}`, fontSize: 12.5, background: 'white', boxSizing: 'border-box' as const }}>
                   <option value="">— Tous —</option>
                   {(Object.keys(PAYMENT_METHOD_LABEL) as PaymentMethod[]).map(m => <option key={m} value={m}>{PAYMENT_METHOD_LABEL[m]}</option>)}
@@ -814,11 +842,11 @@ export default function Comptabilite() {
           {/* Résumé sélection */}
           {activeFilterCount > 0 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--neutral-500)', paddingTop: 2 }}>
-              <span>{filtered.length} résultat{filtered.length !== 1 ? 's' : ''} sur {transactions.length}</span>
+              <span>{txTotal} résultat{txTotal !== 1 ? 's' : ''}</span>
               <span style={{ color: 'var(--neutral-300)' }}>·</span>
-              <span style={{ fontWeight: 700, color: '#16a34a' }}>+{fmtAmountShort(filtered.filter(t => t.type === 'income' && t.status === 'validated').reduce((s, t) => s + t.amount, 0))}</span>
+              <span style={{ fontWeight: 700, color: '#16a34a' }}>+{fmtAmountShort(filtered.filter(t => t.type === 'income' && t.status === 'validated').reduce((s, t) => s + t.amount, 0), cur)}</span>
               <span style={{ color: 'var(--neutral-300)' }}>·</span>
-              <span style={{ fontWeight: 700, color: '#dc2626' }}>−{fmtAmountShort(filtered.filter(t => t.type === 'expense' && t.status === 'validated').reduce((s, t) => s + t.amount, 0))}</span>
+              <span style={{ fontWeight: 700, color: '#dc2626' }}>−{fmtAmountShort(filtered.filter(t => t.type === 'expense' && t.status === 'validated').reduce((s, t) => s + t.amount, 0), cur)}</span>
             </div>
           )}
         </div>
@@ -840,13 +868,28 @@ export default function Comptabilite() {
               )}
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {filtered.map(t => (
-                <TransactionRow key={t._id} tx={t} isAdmin={isAdmin}
-                  patients={patients} doctors={doctors} departments={departments}
-                  onUpdate={handleUpdate} onDelete={handleDelete}/>
-              ))}
-            </div>
+            <>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {filtered.map(t => (
+                  <TransactionRow key={t._id} tx={t} isAdmin={isAdmin}
+                    patients={patients} doctors={doctors} departments={departments}
+                    onUpdate={handleUpdate} onDelete={handleDelete}/>
+                ))}
+              </div>
+              {txTotalPages > 1 && (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, paddingTop: 16 }}>
+                  <button disabled={txPage <= 1} onClick={() => setTxPage(p => p - 1)}
+                    style={{ padding: '6px 14px', borderRadius: 8, border: '1.5px solid var(--neutral-200)', background: 'white', cursor: txPage <= 1 ? 'default' : 'pointer', color: txPage <= 1 ? 'var(--neutral-300)' : 'var(--neutral-700)', fontSize: 13, fontWeight: 600 }}>
+                    ← Précédent
+                  </button>
+                  <span style={{ fontSize: 13, color: 'var(--neutral-500)' }}>Page {txPage} / {txTotalPages}</span>
+                  <button disabled={txPage >= txTotalPages} onClick={() => setTxPage(p => p + 1)}
+                    style={{ padding: '6px 14px', borderRadius: 8, border: '1.5px solid var(--neutral-200)', background: 'white', cursor: txPage >= txTotalPages ? 'default' : 'pointer', color: txPage >= txTotalPages ? 'var(--neutral-300)' : 'var(--neutral-700)', fontSize: 13, fontWeight: 600 }}>
+                    Suivant →
+                  </button>
+                </div>
+              )}
+            </>
           )
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -863,7 +906,7 @@ export default function Comptabilite() {
         <TransactionModal
           patients={patients} doctors={doctors} departments={departments}
           onClose={() => setShowModal(false)}
-          onSaved={t => { setTransactions(prev => [t, ...prev]); setShowModal(false); }}
+          onSaved={t => { setTransactions(prev => [t, ...prev]); setTxTotal(n => n + 1); setShowModal(false); }}
         />
       )}
     </div>

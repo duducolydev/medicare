@@ -14,6 +14,10 @@ export interface IUser extends Document {
   isActive: boolean;
   lastLogin?: Date;
   mustChangePassword: boolean;
+  /** Échecs de connexion consécutifs (remis à zéro après une réussite) */
+  failedLoginAttempts: number;
+  /** Compte verrouillé jusqu'à cette date après trop d'échecs */
+  lockedUntil?: Date;
   roleRef?: mongoose.Types.ObjectId;
   twoFactorSecret?:  string;
   twoFactorEnabled:  boolean;
@@ -35,6 +39,8 @@ const userSchema = new Schema<IUser>(
     isActive: { type: Boolean, default: true },
     lastLogin: Date,
     mustChangePassword: { type: Boolean, default: false },
+    failedLoginAttempts: { type: Number, default: 0, select: false },
+    lockedUntil:         { type: Date,   select: false },
     roleRef: { type: Schema.Types.ObjectId, ref: 'Role' },
     twoFactorSecret:  { type: String, select: false },
     twoFactorEnabled: { type: Boolean, default: false },
@@ -64,7 +70,7 @@ userSchema.methods.comparePassword = function (candidate: string) {
 
 userSchema.set('toJSON', {
   virtuals: true,
-  transform: (_, ret) => { delete ret.password; return ret; },
+  transform: (_, ret) => { delete (ret as { password?: string }).password; return ret; },
 });
 
 export const User = mongoose.model<IUser>('User', userSchema);

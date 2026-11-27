@@ -3,11 +3,13 @@ import { Badge, Button, Avatar } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
 import { confirmAction, confirmDelete } from '../lib/confirm';
+import { useDateFormatter } from '../context/SettingsContext';
 import { api } from '../services/api';
 import {
   getLeaveStats, getLeaveRequests, getLeaveBalances, getMyLeaveBalance,
   createLeaveRequest, updateLeaveRequest, updateLeaveStatus, deleteLeaveRequest,
   type LeaveStats, type LeaveRequest, type LeaveType, type LeaveStatus, type LeaveBalance, type LeaveBalanceEntry,
+  type ShiftConflict,
 } from '../services/leaves';
 
 // ── Constantes ─────────────────────────────────────────────────────────────────
@@ -22,10 +24,6 @@ const LEAVE_TYPES = Object.keys(LEAVE_TYPE_LABEL) as LeaveType[];
 
 const STATUS_LABEL: Record<LeaveStatus, string> = { en_attente: 'En attente', approuve: 'Approuvé', refuse: 'Refusé', annule: 'Annulé' };
 const STATUS_TONE: Record<LeaveStatus, 'warning'|'success'|'danger'|'neutral'> = { en_attente: 'warning', approuve: 'success', refuse: 'danger', annule: 'neutral' };
-
-function fmtDate(d: string) {
-  return new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
-}
 
 function computeDays(start: string, end: string): number | null {
   if (!start || !end || end < start) return null;
@@ -150,19 +148,52 @@ function LeaveRequestModal({ request, staffOptions, onClose, onSaved }: {
 function ReviewModal({ request, action, onClose, onSaved }: {
   request: LeaveRequest; action: 'approuve' | 'refuse'; onClose: () => void; onSaved: () => void;
 }) {
+  const { fmtDate } = useDateFormatter();
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [error,  setError]  = useState('');
+  const [conflicts, setConflicts] = useState<ShiftConflict[] | null>(null);
 
   const handleSave = async () => {
     setSaving(true); setError('');
     try {
-      await updateLeaveStatus(request._id, action, note || undefined);
-      onSaved(); onClose();
+      const { shiftConflicts } = await updateLeaveStatus(request._id, action, note || undefined);
+      onSaved();
+      // Le congé est validé : on signale les gardes restées planifiées
+      // sur la période, qui doivent être réaffectées dans le Planning.
+      if (shiftConflicts && shiftConflicts.length > 0) {
+        setConflicts(shiftConflicts);
+        return;   // la fenêtre reste ouverte pour afficher l'avertissement
+      }
+      onClose();
     } catch (e: any) {
       setError(e?.response?.data?.message ?? 'Erreur lors de la validation.');
     } finally { setSaving(false); }
   };
+
+  // Congé approuvé, mais des gardes restent planifiées sur la période
+  if (conflicts) {
+    return (
+      <ModalShell eyebrow="CONGÉ APPROUVÉ" title="Gardes à réaffecter" onClose={onClose} maxWidth={460}
+        footer={<Button variant="primary" size="md" onClick={onClose}>J'ai compris</Button>}
+      >
+        <div style={{ padding: '10px 14px', background: 'var(--success-50)', color: 'var(--success-700)', borderRadius: 8, fontSize: 13 }}>
+          Le congé de <strong>{request.staff.firstName} {request.staff.lastName}</strong> a bien été approuvé.
+        </div>
+        <div style={{ padding: '12px 14px', background: '#FEF3C7', border: '1px solid #FDE68A', borderRadius: 10, fontSize: 13, color: '#92400E' }}>
+          <div style={{ fontWeight: 700, marginBottom: 6 }}>
+            {conflicts.length === 1 ? '1 garde reste planifiée' : `${conflicts.length} gardes restent planifiées`} pendant ce congé :
+          </div>
+          <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.7 }}>
+            {conflicts.map((c, i) => (
+              <li key={i}>{c.date} — {c.type} ({c.startTime}–{c.endTime})</li>
+            ))}
+          </ul>
+          <div style={{ marginTop: 8 }}>Réaffectez-les depuis le module Planning.</div>
+        </div>
+      </ModalShell>
+    );
+  }
 
   return (
     <ModalShell eyebrow="VALIDATION" title={action === 'approuve' ? 'Approuver la demande' : 'Refuser la demande'} onClose={onClose} maxWidth={440}
@@ -189,6 +220,7 @@ function ReviewModal({ request, action, onClose, onSaved }: {
 
 export default function CongesAbsences() {
   const { user } = useAuth();
+  const { fmtDate } = useDateFormatter();
   const isAdmin        = user?.role === 'admin';
   const isStaffOrAdmin = ['admin', 'staff'].includes(user?.role ?? '');
 

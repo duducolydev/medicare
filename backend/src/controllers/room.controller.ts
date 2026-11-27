@@ -78,7 +78,7 @@ export const getAvailableRooms = async (req: Request, res: Response, next: NextF
 
 export const createRoom = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { number, department, floor, type, notes } = req.body;
+    const { number, department, floor, type, notes, dailyRate } = req.body;
     let { totalBeds } = req.body;
 
     if (!number?.trim())  throw new AppError('Le numéro de chambre est requis.', 400);
@@ -98,6 +98,7 @@ export const createRoom = async (req: Request, res: Response, next: NextFunction
       beds,
       status:     'available',
       notes:      notes?.trim() || undefined,
+      dailyRate:  Math.max(0, Number(dailyRate) || 0),
     });
 
     const populated = await Room.findById(room._id).populate(POPULATE as any);
@@ -112,12 +113,13 @@ export const updateRoom = async (req: Request, res: Response, next: NextFunction
     const room = await Room.findById(req.params.id);
     if (!room) throw new AppError('Chambre introuvable.', 404);
 
-    const { number, floor, type, status, notes, totalBeds } = req.body;
+    const { number, floor, type, status, notes, totalBeds, dailyRate } = req.body;
 
     if (number !== undefined) room.number = number.trim();
     if (floor  !== undefined) room.floor  = floor?.trim()  || undefined;
     if (type   !== undefined) room.type   = type;
     if (notes  !== undefined) room.notes  = notes?.trim()  || undefined;
+    if (dailyRate !== undefined) room.dailyRate = Math.max(0, Number(dailyRate) || 0);
 
     // Ajustement du nombre de lits
     if (totalBeds !== undefined) {
@@ -173,6 +175,26 @@ export const deleteRoom = async (req: Request, res: Response, next: NextFunction
 };
 
 // ── Helpers exportés pour les autres controllers ─────────────────────────────
+
+/**
+ * Vérifie qu'un lit est attribuable, sans rien modifier.
+ * À appeler avant de créer l'enregistrement qui l'occupera.
+ */
+export async function assertBedAvailable(
+  roomId: mongoose.Types.ObjectId | string,
+  bedNumber?: string,
+): Promise<void> {
+  const room = await Room.findById(roomId);
+  if (!room) throw new AppError('Chambre introuvable.', 404);
+  if (room.status === 'maintenance') throw new AppError('Cette chambre est en maintenance.', 400);
+  if (bedNumber) {
+    const bed = room.beds.find(b => b.number === bedNumber);
+    if (!bed) throw new AppError(`Le lit ${bedNumber} n'existe pas dans cette chambre.`, 404);
+    if (bed.status !== 'available') throw new AppError(`Le lit ${bedNumber} n'est pas disponible.`, 409);
+  } else if (!room.beds.some(b => b.status === 'available')) {
+    throw new AppError('Aucun lit disponible dans cette chambre.', 409);
+  }
+}
 
 /** Assigne un lit (auto ou spécifié) et met à jour le statut de la chambre. */
 export async function assignBed(

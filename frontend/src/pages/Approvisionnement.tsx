@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Badge, Button } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
+import { useCurrencySymbol, useDateFormatter } from '../context/SettingsContext';
 import {
   getSuppliers, createSupplier, updateSupplier, deactivateSupplier,
   type Supplier,
@@ -14,8 +15,10 @@ import {
 import {
   getPurchaseOrders, createPurchaseOrder, updatePurchaseOrder, sendPurchaseOrder,
   receivePurchaseOrder, cancelPurchaseOrder, deletePurchaseOrder,
-  type PurchaseOrder, type PurchaseOrderStatus,
+  type PurchaseOrder, type PurchaseOrderStatus, type PurchaseItemKind,
+  type OrderableItem, type ReceiveLine,
 } from '../services/purchaseOrders';
+import { getDrugs, type Drug } from '../services/pharmacy';
 import { confirmAction, confirmDelete } from '../lib/confirm';
 
 // ── Constantes ─────────────────────────────────────────────────────────────────
@@ -60,13 +63,6 @@ const STATUS_TONE: Record<PurchaseOrderStatus, 'neutral'|'info'|'warning'|'succe
 const STATUS_LABEL: Record<PurchaseOrderStatus, string> = {
   draft: 'Brouillon', sent: 'Envoyée', partially_received: 'Partiellement reçue', received: 'Reçue', cancelled: 'Annulée',
 };
-
-function fmtDate(d: string | Date, short = false) {
-  const dt = typeof d === 'string' ? new Date(d) : d;
-  if (short) return dt.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
-  return dt.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
-function fmtPrice(n: number) { return new Intl.NumberFormat('fr-FR').format(n) + ' XOF'; }
 
 const inputSt: React.CSSProperties = {
   padding: '9px 12px', borderRadius: 9, border: '1.5px solid var(--neutral-200)',
@@ -173,6 +169,7 @@ function SupplierModal({ supplier, onClose, onSaved }: {
 function SupplyItemModal({ item, onClose, onSaved }: {
   item: SupplyItem | null; onClose: () => void; onSaved: () => void;
 }) {
+  const cur = useCurrencySymbol();
   const [form, setForm] = useState({
     name: item?.name ?? '', reference: item?.reference ?? '', category: item?.category ?? 'consommable_medical' as SupplyCategory,
     unit: item?.unit ?? 'unité', alertThreshold: String(item?.alertThreshold ?? 10),
@@ -234,7 +231,7 @@ function SupplyItemModal({ item, onClose, onSaved }: {
           <input type="number" min={0} value={form.alertThreshold} onChange={e => set('alertThreshold', e.target.value)} style={inputSt}/>
         </div>
         <div>
-          <label style={labelSt}>P.U. ACHAT (XOF)</label>
+          <label style={labelSt}>P.U. ACHAT ({cur})</label>
           <input type="number" min={0} value={form.unitCostPrice} onChange={e => set('unitCostPrice', e.target.value)} style={inputSt}/>
         </div>
       </div>
@@ -308,25 +305,27 @@ function AdjustStockModal({ item, onClose, onSaved }: {
 
 // ── Modale Commande fournisseur (création / édition brouillon) ───────────────
 
-interface OrderLineDraft { itemId: string; quantityOrdered: string; unitPrice: string; }
+interface OrderLineDraft { itemId: string; itemKind: PurchaseItemKind; quantityOrdered: string; unitPrice: string; }
 
-function PurchaseOrderModal({ order, suppliers, items, onClose, onSaved }: {
-  order: PurchaseOrder | null; suppliers: Supplier[]; items: SupplyItem[];
+function PurchaseOrderModal({ order, suppliers, items, drugs, onClose, onSaved }: {
+  order: PurchaseOrder | null; suppliers: Supplier[]; items: SupplyItem[]; drugs: Drug[];
   onClose: () => void; onSaved: () => void;
 }) {
+  const cur      = useCurrencySymbol();
+  const fmtPrice = (n: number) => new Intl.NumberFormat('fr-FR').format(n) + ' ' + cur;
   const [supplierId, setSupplierId] = useState(order?.supplier?._id ?? '');
   const [expectedDate, setExpectedDate] = useState(order?.expectedDate ? order.expectedDate.slice(0, 10) : '');
   const [notes, setNotes] = useState(order?.notes ?? '');
   const [lines, setLines] = useState<OrderLineDraft[]>(
-    order?.items.map(l => ({ itemId: l.item._id, quantityOrdered: String(l.quantityOrdered), unitPrice: String(l.unitPrice) }))
-    ?? [{ itemId: '', quantityOrdered: '', unitPrice: '' }]
+    order?.items.map(l => ({ itemId: l.item._id, itemKind: l.itemKind ?? 'supply', quantityOrdered: String(l.quantityOrdered), unitPrice: String(l.unitPrice) }))
+    ?? [{ itemId: '', itemKind: 'supply', quantityOrdered: '', unitPrice: '' }]
   );
   const [saving, setSaving] = useState(false);
   const [error,  setError]  = useState('');
 
   const setLine = (i: number, patch: Partial<OrderLineDraft>) =>
     setLines(p => p.map((l, idx) => idx === i ? { ...l, ...patch } : l));
-  const addLine    = () => setLines(p => [...p, { itemId: '', quantityOrdered: '', unitPrice: '' }]);
+  const addLine    = () => setLines(p => [...p, { itemId: '', itemKind: 'supply', quantityOrdered: '', unitPrice: '' }]);
   const removeLine = (i: number) => setLines(p => p.filter((_, idx) => idx !== i));
 
   const total = lines.reduce((s, l) => s + (parseInt(l.quantityOrdered) || 0) * (parseFloat(l.unitPrice) || 0), 0);
@@ -339,7 +338,7 @@ function PurchaseOrderModal({ order, suppliers, items, onClose, onSaved }: {
     try {
       const payload = {
         supplierId,
-        items: validLines.map(l => ({ itemId: l.itemId, quantityOrdered: parseInt(l.quantityOrdered), unitPrice: parseFloat(l.unitPrice) })),
+        items: validLines.map(l => ({ itemId: l.itemId, itemKind: l.itemKind, quantityOrdered: parseInt(l.quantityOrdered), unitPrice: parseFloat(l.unitPrice) })),
         expectedDate: expectedDate || undefined,
         notes: notes || undefined,
       };
@@ -378,12 +377,35 @@ function PurchaseOrderModal({ order, suppliers, items, onClose, onSaved }: {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {lines.map((l, i) => (
             <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <select value={l.itemId} onChange={e => {
-                const it = items.find(x => x._id === e.target.value);
-                setLine(i, { itemId: e.target.value, unitPrice: it?.unitCostPrice != null && !l.unitPrice ? String(it.unitCostPrice) : l.unitPrice });
+              {/* Consommables et médicaments dans une même commande :
+                  la valeur porte la nature de l'article (supply/drug). */}
+              <select value={l.itemId ? `${l.itemKind}:${l.itemId}` : ''} onChange={e => {
+                const [kind, id] = e.target.value.split(':');
+                if (!id) { setLine(i, { itemId: '', itemKind: 'supply' }); return; }
+                const cost = kind === 'drug'
+                  ? undefined
+                  : items.find(x => x._id === id)?.unitCostPrice;
+                setLine(i, {
+                  itemId: id,
+                  itemKind: kind as PurchaseItemKind,
+                  unitPrice: cost != null && !l.unitPrice ? String(cost) : l.unitPrice,
+                });
               }} style={{ ...inputSt, flex: 3 }}>
                 <option value="">Article…</option>
-                {items.map(it => <option key={it._id} value={it._id}>{it.name}</option>)}
+                {items.length > 0 && (
+                  <optgroup label="Consommables & matériel">
+                    {items.map(it => <option key={it._id} value={`supply:${it._id}`}>{it.name}</option>)}
+                  </optgroup>
+                )}
+                {drugs.length > 0 && (
+                  <optgroup label="Médicaments (Pharmacie)">
+                    {drugs.map(d => (
+                      <option key={d._id} value={`drug:${d._id}`}>
+                        {d.name}{d.dosage ? ` ${d.dosage}` : ''}{d.formLabel ? ` — ${d.formLabel}` : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
               <input type="number" min={1} placeholder="Qté" value={l.quantityOrdered} onChange={e => setLine(i, { quantityOrdered: e.target.value })} style={{ ...inputSt, flex: 1 }}/>
               <input type="number" min={0} placeholder="P.U." value={l.unitPrice} onChange={e => setLine(i, { unitPrice: e.target.value })} style={{ ...inputSt, flex: 1 }}/>
@@ -421,14 +443,43 @@ function ReceiveModal({ order, onClose, onSaved }: {
   const [qtys, setQtys] = useState<Record<string, string>>(
     Object.fromEntries(pending.map(l => [l.item._id, String(l.quantityOrdered - l.quantityReceived)]))
   );
+  // Médicaments : informations de lot, obligatoires pour la traçabilité
+  const [batches, setBatches] = useState<Record<string, { batchNumber: string; expirationDate: string; unitSalePrice: string }>>(
+    Object.fromEntries(pending.filter(l => l.itemKind === 'drug').map(l => [
+      l.item._id,
+      { batchNumber: '', expirationDate: '', unitSalePrice: String((l.item as OrderableItem).defaultSalePrice ?? '') },
+    ]))
+  );
   const [saving, setSaving] = useState(false);
   const [error,  setError]  = useState('');
 
+  const setBatch = (id: string, patch: Partial<{ batchNumber: string; expirationDate: string; unitSalePrice: string }>) =>
+    setBatches(p => ({ ...p, [id]: { ...p[id], ...patch } }));
+
   const handleSave = async () => {
-    const items = pending
-      .map(l => ({ itemId: l.item._id, quantityReceived: parseInt(qtys[l.item._id]) || 0 }))
+    const items: ReceiveLine[] = pending
+      .map(l => {
+        const qty = parseInt(qtys[l.item._id]) || 0;
+        const b   = batches[l.item._id];
+        return l.itemKind === 'drug'
+          ? { itemId: l.item._id, quantityReceived: qty,
+              batchNumber: b?.batchNumber?.trim() || undefined,
+              expirationDate: b?.expirationDate || undefined,
+              unitSalePrice: b?.unitSalePrice ? Number(b.unitSalePrice) : undefined }
+          : { itemId: l.item._id, quantityReceived: qty };
+      })
       .filter(l => l.quantityReceived > 0);
     if (!items.length) { setError('Indiquez au moins une quantité reçue.'); return; }
+
+    // Un médicament sans date de péremption serait refusé côté serveur :
+    // on le signale avant l'envoi, avec le nom du produit concerné.
+    const missing = pending.find(l =>
+      l.itemKind === 'drug'
+      && (parseInt(qtys[l.item._id]) || 0) > 0
+      && !batches[l.item._id]?.expirationDate
+    );
+    if (missing) { setError(`Indiquez la date de péremption du lot pour ${missing.item.name}.`); return; }
+
     setSaving(true); setError('');
     try {
       await receivePurchaseOrder(order._id, items);
@@ -447,17 +498,55 @@ function ReceiveModal({ order, onClose, onSaved }: {
       </>}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {pending.map(l => (
-          <div key={l.item._id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 12px', background: 'var(--neutral-50)', borderRadius: 10 }}>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontSize: 13.5, fontWeight: 700 }}>{l.item.name}</div>
-              <div style={{ fontSize: 11.5, color: 'var(--neutral-400)' }}>Commandé : {l.quantityOrdered} {l.item.unit} · Déjà reçu : {l.quantityReceived}</div>
+        {pending.map(l => {
+          const isDrug = l.itemKind === 'drug';
+          return (
+            <div key={l.item._id} style={{ padding: '10px 12px', background: 'var(--neutral-50)', borderRadius: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {l.item.name}
+                    {isDrug && (
+                      <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 5, background: 'var(--success-50)', color: 'var(--success-700)' }}>
+                        MÉDICAMENT
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--neutral-400)' }}>
+                    Commandé : {l.quantityOrdered} {l.item.unit ?? 'unité'} · Déjà reçu : {l.quantityReceived}
+                  </div>
+                </div>
+                <input type="number" min={0} max={l.quantityOrdered - l.quantityReceived}
+                  value={qtys[l.item._id] ?? ''} onChange={e => setQtys(p => ({ ...p, [l.item._id]: e.target.value }))}
+                  style={{ ...inputSt, width: 90 }}/>
+              </div>
+
+              {/* Un médicament entre en stock sous forme de lot daté */}
+              {isDrug && (parseInt(qtys[l.item._id]) || 0) > 0 && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr', gap: 8, marginTop: 10, paddingTop: 10, borderTop: '1px dashed var(--neutral-200)' }}>
+                  <div>
+                    <label style={{ ...labelSt, fontSize: 10 }}>N° DE LOT</label>
+                    <input value={batches[l.item._id]?.batchNumber ?? ''}
+                      onChange={e => setBatch(l.item._id, { batchNumber: e.target.value })}
+                      placeholder="auto si vide" style={{ ...inputSt, padding: '7px 10px', fontSize: 12.5 }}/>
+                  </div>
+                  <div>
+                    <label style={{ ...labelSt, fontSize: 10 }}>PÉREMPTION *</label>
+                    <input type="date" value={batches[l.item._id]?.expirationDate ?? ''}
+                      onChange={e => setBatch(l.item._id, { expirationDate: e.target.value })}
+                      style={{ ...inputSt, padding: '7px 10px', fontSize: 12.5 }}/>
+                  </div>
+                  <div>
+                    <label style={{ ...labelSt, fontSize: 10 }}>PRIX DE VENTE</label>
+                    <input type="number" min={0} value={batches[l.item._id]?.unitSalePrice ?? ''}
+                      onChange={e => setBatch(l.item._id, { unitSalePrice: e.target.value })}
+                      placeholder="tarif catalogue" style={{ ...inputSt, padding: '7px 10px', fontSize: 12.5 }}/>
+                  </div>
+                </div>
+              )}
             </div>
-            <input type="number" min={0} max={l.quantityOrdered - l.quantityReceived}
-              value={qtys[l.item._id] ?? ''} onChange={e => setQtys(p => ({ ...p, [l.item._id]: e.target.value }))}
-              style={{ ...inputSt, width: 90 }}/>
-          </div>
-        ))}
+          );
+        })}
       </div>
       {error && <div style={{ padding: '10px 14px', background: 'var(--danger-50)', color: 'var(--danger-700)', borderRadius: 8, fontSize: 13 }}>{error}</div>}
     </ModalShell>
@@ -471,6 +560,9 @@ function OrderCard({ order, canManage, isAdmin, onEdit, onSend, onReceive, onCan
   onEdit: (o: PurchaseOrder) => void; onSend: (o: PurchaseOrder) => void;
   onReceive: (o: PurchaseOrder) => void; onCancel: (o: PurchaseOrder) => void; onDelete: (o: PurchaseOrder) => void;
 }) {
+  const cur       = useCurrencySymbol();
+  const fmtPrice  = (n: number) => new Intl.NumberFormat('fr-FR').format(n) + ' ' + cur;
+  const { fmtDate } = useDateFormatter();
   const [expanded, setExpanded] = useState(false);
   return (
     <div style={{ background: 'white', borderRadius: 14, border: '1px solid var(--neutral-100)', overflow: 'hidden', boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
@@ -482,8 +574,8 @@ function OrderCard({ order, canManage, isAdmin, onEdit, onSend, onReceive, onCan
           </div>
           <div style={{ fontSize: 14, fontWeight: 700 }}>{order.supplier?.name}</div>
           <div style={{ fontSize: 12, color: 'var(--neutral-500)', marginTop: 2 }}>
-            {order.items.length} article{order.items.length > 1 ? 's' : ''} · {fmtDate(order.orderDate, true)}
-            {order.expectedDate && ` · Prévu le ${fmtDate(order.expectedDate, true)}`}
+            {order.items.length} article{order.items.length > 1 ? 's' : ''} · {fmtDate(order.orderDate)}
+            {order.expectedDate && ` · Prévu le ${fmtDate(order.expectedDate)}`}
           </div>
         </div>
         <div style={{ textAlign: 'right' }}>
@@ -541,6 +633,9 @@ function OrderCard({ order, canManage, isAdmin, onEdit, onSend, onReceive, onCan
 
 export default function Approvisionnement() {
   const { user } = useAuth();
+  const cur      = useCurrencySymbol();
+  const fmtPrice   = (n: number) => new Intl.NumberFormat('fr-FR').format(n) + ' ' + cur;
+  const { fmtDateTime } = useDateFormatter();
   const canManage = ['admin', 'staff'].includes(user?.role ?? '');
   const isAdmin   = user?.role === 'admin';
 
@@ -548,6 +643,8 @@ export default function Approvisionnement() {
 
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [items,     setItems]     = useState<SupplyItem[]>([]);
+  // Catalogue Pharmacie : les médicaments sont commandables comme les consommables
+  const [drugs,     setDrugs]     = useState<Drug[]>([]);
   const [orders,    setOrders]    = useState<PurchaseOrder[]>([]);
   const [movements, setMovements] = useState<SupplyMovement[]>([]);
   const [alerts,    setAlerts]    = useState<{ lowStock: SupplyItem[]; alertCount: number } | null>(null);
@@ -574,7 +671,10 @@ export default function Approvisionnement() {
   const loadMovements = useCallback(() => { setLoadingMov(true); getMovements().then(r => setMovements(r.movements)).catch(() => {}).finally(() => setLoadingMov(false)); }, []);
   const loadAlerts    = useCallback(() => { getAlerts().then(r => setAlerts(r)).catch(() => {}); }, []);
 
-  useEffect(() => { loadSuppliers(); loadItems(); loadOrders(); loadAlerts(); }, []);
+  // Échec silencieux : si la Pharmacie est désactivée, seuls les consommables sont commandables
+  const loadDrugs     = useCallback(() => { getDrugs().then(r => setDrugs(r.drugs ?? [])).catch(() => setDrugs([])); }, []);
+
+  useEffect(() => { loadSuppliers(); loadItems(); loadOrders(); loadAlerts(); loadDrugs(); }, []);
   useEffect(() => { if (view === 'mouvements' && movements.length === 0) loadMovements(); }, [view]);
 
   const filteredSuppliers = useMemo(() => {
@@ -907,7 +1007,7 @@ export default function Approvisionnement() {
                   <tbody>
                     {movements.map((m, i) => (
                       <tr key={m._id} style={{ borderBottom: i < movements.length - 1 ? '1px solid var(--neutral-50)' : 'none' }}>
-                        <td style={{ padding: '10px 14px', fontSize: 12, color: 'var(--neutral-500)', whiteSpace: 'nowrap' }}>{fmtDate(m.createdAt)}</td>
+                        <td style={{ padding: '10px 14px', fontSize: 12, color: 'var(--neutral-500)', whiteSpace: 'nowrap' }}>{fmtDateTime(m.createdAt)}</td>
                         <td style={{ padding: '10px 14px' }}>
                           <div style={{ fontSize: 13, fontWeight: 600 }}>{m.item?.name}</div>
                           <div style={{ fontSize: 11, color: 'var(--neutral-400)' }}>{m.item?.unit}</div>
@@ -948,7 +1048,7 @@ export default function Approvisionnement() {
         <AdjustStockModal item={itemTarget} onClose={() => { setModal(null); setItemTarget(null); }} onSaved={refreshAfterStockChange}/>
       )}
       {modal === 'order' && (
-        <PurchaseOrderModal order={orderTarget} suppliers={suppliers} items={items}
+        <PurchaseOrderModal order={orderTarget} suppliers={suppliers} items={items} drugs={drugs}
           onClose={() => { setModal(null); setOrderTarget(null); }} onSaved={loadOrders}/>
       )}
       {modal === 'receive' && orderTarget && (

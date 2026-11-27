@@ -4,7 +4,7 @@ import { KpiCard, LineChart, Donut, BarChart, HBar } from '../components/ui/char
 import Topbar from '../components/layout/Topbar';
 import Icon from '../components/ui/Icon';
 import { getAnalytics, type AnalyticsData, type Period } from '../services/analytics';
-import { useSettings } from '../context/SettingsContext';
+import { useCurrencySymbol, useDateFormatter } from '../context/SettingsContext';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -88,7 +88,7 @@ const Skel: React.FC<{ h?: number; w?: string }> = ({ h = 16, w = '100%' }) => (
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 const Analytique: React.FC = () => {
-  const { settings }          = useSettings();
+  const { fmtTime } = useDateFormatter();
   const [period, setPeriod]   = useState<Period>('30d');
   const [data, setData]       = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -107,7 +107,7 @@ const Analytique: React.FC = () => {
 
   useEffect(() => { load(period); }, [period]);
 
-  const currency = settings?.currency ?? 'XOF';
+  const currency = useCurrencySymbol();
 
   // ── Derived data ──────────────────────────────────────────────────────
   const revenueLabels  = data?.revenueByMonth.map(m => m.month)   ?? [];
@@ -117,7 +117,6 @@ const Analytique: React.FC = () => {
 
   const totalGender    = (data?.patientsByGender ?? []).reduce((s, g) => s + g.count, 0) || 1;
   const totalConsults  = (data?.consultTypes ?? []).reduce((s, c) => s + c.count, 0) || 1;
-  const totalTriage    = (data?.emergencyByTriage ?? []).reduce((s, t) => s + t.count, 0) || 1;
   const totalLab       = (data?.labByStatus ?? []).reduce((s, l) => s + l.count, 0) || 1;
 
   const maxConsult = Math.max(...(data?.topDoctors ?? []).map(d => d.consultations), 1);
@@ -151,7 +150,7 @@ const Analytique: React.FC = () => {
           </div>
           {data && (
             <div style={{ fontSize: 12, color: 'var(--neutral-400)', textAlign: 'right' }}>
-              Mise à jour maintenant · {new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+              Mise à jour maintenant · {fmtTime(new Date())}
               <br/>
               <span style={{ color: 'var(--neutral-600)', fontWeight: 600 }}>
                 {fmtFull(data.totals.patients)} patients · {fmtFull(data.totals.revenue)} {currency} CA total

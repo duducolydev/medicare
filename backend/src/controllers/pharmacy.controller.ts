@@ -1,17 +1,21 @@
 import { Request, Response } from 'express';
+import { nextSequence, maxExistingSeq } from '../models/counter.model';
+import { sendError } from '../middlewares/error.middleware';
 import mongoose from 'mongoose';
 import { Drug }          from '../models/drug.model';
 import { StockBatch }    from '../models/stock-batch.model';
 import { Dispensing }    from '../models/dispensing.model';
 import { StockMovement } from '../models/stock-movement.model';
 import { Patient }       from '../models/patient.model';
+import { MedicalRecord } from '../models/medical-record.model';
+import { PurchaseOrder } from '../models/purchase-order.model';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 async function nextDispensingNumber(): Promise<string> {
-  const year  = new Date().getFullYear();
-  const count = await Dispensing.countDocuments();
-  return `DISP-${year}-${String(count + 1).padStart(4, '0')}`;
+  const year   = new Date().getFullYear();
+  const prefix = `DISP-${year}-`;
+  return nextSequence('dispensing:' + year, prefix, 4, () => maxExistingSeq(Dispensing, 'dispensingNumber', prefix));
 }
 
 async function getStockMap(drugIds: mongoose.Types.ObjectId[]) {
@@ -51,7 +55,7 @@ export const getDrugs = async (req: Request, res: Response) => {
     }
     const drugs = await Drug.find(filter).sort({ name: 1 });
     res.json({ drugs });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const createDrug = async (req: Request, res: Response) => {
@@ -60,7 +64,7 @@ export const createDrug = async (req: Request, res: Response) => {
     res.status(201).json({ drug });
   } catch (e: any) {
     if (e.code === 11000) return res.status(409).json({ message: 'Ce médicament existe déjà.' });
-    res.status(500).json({ message: 'Erreur serveur' });
+    sendError(req, res, e);
   }
 };
 
@@ -69,7 +73,7 @@ export const updateDrug = async (req: Request, res: Response) => {
     const drug = await Drug.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
     if (!drug) return res.status(404).json({ message: 'Médicament introuvable' });
     res.json({ drug });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const deleteDrug = async (req: Request, res: Response) => {
@@ -77,7 +81,7 @@ export const deleteDrug = async (req: Request, res: Response) => {
     const drug = await Drug.findByIdAndUpdate(req.params.id, { isActive: false }, { new: true });
     if (!drug) return res.status(404).json({ message: 'Médicament introuvable' });
     res.json({ drug });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const permanentDeleteDrug = async (req: Request, res: Response) => {
@@ -88,12 +92,26 @@ export const permanentDeleteDrug = async (req: Request, res: Response) => {
         message: `Impossible de supprimer : ce médicament est référencé dans ${count} dispensation${count > 1 ? 's' : ''}. Désactivez-le plutôt.`,
       });
     }
+    // Un médicament peut désormais être commandé en Approvisionnement
+    const orderCount = await PurchaseOrder.countDocuments({ 'items.item': req.params.id, 'items.itemKind': 'drug' });
+    if (orderCount > 0) {
+      return res.status(409).json({
+        message: `Impossible de supprimer : ce médicament figure dans ${orderCount} bon${orderCount > 1 ? 's' : ''} de commande. Désactivez-le plutôt.`,
+      });
+    }
+    // Une ordonnance peut y faire référence
+    const rxCount = await MedicalRecord.countDocuments({ 'prescriptions.drug': req.params.id });
+    if (rxCount > 0) {
+      return res.status(409).json({
+        message: `Impossible de supprimer : ce médicament est prescrit dans ${rxCount} consultation${rxCount > 1 ? 's' : ''}. Désactivez-le plutôt.`,
+      });
+    }
     await StockBatch.deleteMany({ drug: req.params.id });
     await StockMovement.deleteMany({ drug: req.params.id });
     const drug = await Drug.findByIdAndDelete(req.params.id);
     if (!drug) return res.status(404).json({ message: 'Médicament introuvable' });
     res.json({ message: 'Médicament supprimé définitivement.' });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 // ── Stock ────────────────────────────────────────────────────────────────────
@@ -126,7 +144,7 @@ export const getStock = async (req: Request, res: Response) => {
 
     if (lowStock === 'true') result = result.filter(d => d.stockStatus !== 'ok');
     res.json({ stock: result });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const getBatchesForDrug = async (req: Request, res: Response) => {
@@ -135,7 +153,7 @@ export const getBatchesForDrug = async (req: Request, res: Response) => {
       .populate('receivedBy', 'firstName lastName')
       .sort({ expirationDate: 1 });
     res.json({ batches });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const addStock = async (req: Request, res: Response) => {
@@ -150,7 +168,7 @@ export const addStock = async (req: Request, res: Response) => {
       drug: drugId, batchNumber, expirationDate, supplier,
       quantity, initialQuantity: quantity,
       unitCostPrice, unitSalePrice,
-      receivedAt: new Date(), receivedBy: user._id,
+      receivedAt: new Date(), receivedBy: user.id,
     });
 
     await StockMovement.create({
@@ -158,11 +176,11 @@ export const addStock = async (req: Request, res: Response) => {
       type: 'entry', quantity: +quantity,
       reason: `Réception lot ${batchNumber}`,
       reference: batchNumber,
-      performedBy: user._id,
+      performedBy: user.id,
     });
 
     res.status(201).json({ batch });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const updateBatch = async (req: Request, res: Response) => {
@@ -170,7 +188,7 @@ export const updateBatch = async (req: Request, res: Response) => {
     const batch = await StockBatch.findByIdAndUpdate(req.params.id, req.body, { new: true });
     if (!batch) return res.status(404).json({ message: 'Lot introuvable' });
     res.json({ batch });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 // ── Dispensations ─────────────────────────────────────────────────────────────
@@ -197,7 +215,7 @@ export const getDispensings = async (req: Request, res: Response) => {
       .limit(+limit);
 
     res.json({ dispensings, total, page: +page, totalPages: Math.ceil(total / +limit) });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const createDispensing = async (req: Request, res: Response) => {
@@ -206,6 +224,8 @@ export const createDispensing = async (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
     const { patientId, items, consultationId, emergencyId, notes } = req.body;
+    // Lignes d'ordonnance servies par cette dispensation : [{ recordId, lineIndex }]
+    const prescriptionRefs: { recordId: string; lineIndex: number }[] = req.body.prescriptionRefs ?? [];
     // items: [{ drugId, quantity }]
 
     if (!items?.length) {
@@ -256,7 +276,7 @@ export const createDispensing = async (req: Request, res: Response) => {
           batch:       batch._id,
           type:        'dispensing',
           quantity:    -take,
-          performedBy: user._id,
+          performedBy: user.id,
         });
         totalAmount += take * batch.unitSalePrice;
       }
@@ -272,7 +292,7 @@ export const createDispensing = async (req: Request, res: Response) => {
     const [dispensing] = await Dispensing.create([{
       dispensingNumber,
       patient:      patientId,
-      dispensedBy:  user._id,
+      dispensedBy:  user.id,
       consultation: consultationId,
       emergency:    emergencyId,
       items:        dispensingItems,
@@ -287,6 +307,11 @@ export const createDispensing = async (req: Request, res: Response) => {
     }
     await StockMovement.insertMany(movements, { session });
 
+    // Marquer les lignes d'ordonnance servies, dans la même transaction
+    if (prescriptionRefs.length > 0) {
+      await markPrescriptionsDispensed(prescriptionRefs, dispensing._id as any, session);
+    }
+
     await session.commitTransaction();
 
     const populated = await Dispensing.findById(dispensing._id)
@@ -297,7 +322,7 @@ export const createDispensing = async (req: Request, res: Response) => {
     res.status(201).json({ dispensing: populated });
   } catch (e) {
     await session.abortTransaction();
-    res.status(500).json({ message: 'Erreur serveur' });
+    sendError(req, res, e);
   } finally {
     session.endSession();
   }
@@ -312,7 +337,7 @@ export const getDispensingById = async (req: Request, res: Response) => {
       .populate('items.batch', 'batchNumber expirationDate');
     if (!dispensing) return res.status(404).json({ message: 'Dispensation introuvable' });
     res.json({ dispensing });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 export const cancelDispensing = async (req: Request, res: Response) => {
@@ -343,7 +368,7 @@ export const cancelDispensing = async (req: Request, res: Response) => {
           quantity:    item.quantity,
           reason:      `Annulation ${dispensing.dispensingNumber}`,
           reference:   dispensing.dispensingNumber,
-          performedBy: user._id,
+          performedBy: user.id,
         }], { session });
       }
     }
@@ -354,11 +379,107 @@ export const cancelDispensing = async (req: Request, res: Response) => {
     res.json({ dispensing });
   } catch (e) {
     await session.abortTransaction();
-    res.status(500).json({ message: 'Erreur serveur' });
+    sendError(req, res, e);
   } finally {
     session.endSession();
   }
 };
+
+// ── Ordonnances à délivrer ────────────────────────────────────────────────────
+
+interface PendingPrescription {
+  recordId:     string;
+  lineIndex:    number;
+  date:         Date;
+  doctorName:   string | null;
+  medication:   string;
+  dosage:       string;
+  frequency:    string;
+  duration:     string;
+  instructions?: string;
+  quantity:     number;
+  drug:         { _id: unknown; name: string; form?: string; dosage?: string; unit?: string };
+  availableStock: number;
+}
+
+/**
+ * GET /pharmacy/prescriptions/:patientId
+ *
+ * Lignes d'ordonnance reliées au catalogue et pas encore délivrées, avec le
+ * stock disponible. Permet de délivrer depuis une ordonnance au lieu de
+ * resaisir les médicaments à la main.
+ */
+export const getPendingPrescriptions = async (req: Request, res: Response) => {
+  try {
+    const { patientId } = req.params;
+
+    const records = await MedicalRecord.find({
+      patient: patientId,
+      'prescriptions.drug': { $exists: true },
+    })
+      .populate({ path: 'doctor', select: 'specialty user', populate: { path: 'user', select: 'firstName lastName' } })
+      .populate({ path: 'prescriptions.drug', select: 'name brandName form dosage unit isActive' })
+      .sort({ date: -1 })
+      .limit(50);
+
+    // Stock disponible pour chiffrer ce qui est réellement délivrable
+    const drugIds = records.flatMap(r =>
+      (r.prescriptions ?? [])
+        .map(p => (p.drug as any)?._id)
+        .filter(Boolean)
+    );
+    const stockMap = await getStockMap(drugIds);
+
+    const prescriptions: PendingPrescription[] = [];
+    for (const rec of records) {
+      const doc = rec.doctor as any;
+      (rec.prescriptions ?? []).forEach((p, index) => {
+        const drug = p.drug as any;
+        if (!drug || p.dispensedAt) return;          // déjà délivrée ou hors catalogue
+        if (drug.isActive === false) return;         // médicament retiré du catalogue
+        const stock = stockMap[drug._id.toString()];
+        prescriptions.push({
+          recordId:    (rec._id as any).toString(),
+          lineIndex:   index,
+          date:        rec.date,
+          doctorName:  doc?.user ? `${doc.user.firstName} ${doc.user.lastName}` : null,
+          medication:  p.medication,
+          dosage:      p.dosage,
+          frequency:   p.frequency,
+          duration:    p.duration,
+          instructions: p.instructions,
+          quantity:    p.quantity ?? 1,
+          drug:        { _id: drug._id, name: drug.name, form: drug.form, dosage: drug.dosage, unit: drug.unit },
+          availableStock: stock?.totalQuantity ?? 0,
+        });
+      });
+    }
+
+    res.json({ prescriptions });
+  } catch (e) { sendError(req, res, e); }
+};
+
+/** Marque les lignes d'ordonnance comme délivrées (après une dispensation réussie). */
+async function markPrescriptionsDispensed(
+  refs: { recordId: string; lineIndex: number }[],
+  dispensingId: mongoose.Types.ObjectId,
+  session?: mongoose.ClientSession,
+): Promise<void> {
+  const now = new Date();
+  for (const ref of refs) {
+    if (!ref?.recordId || ref.lineIndex == null) continue;
+    await MedicalRecord.updateOne(
+      { _id: ref.recordId },
+      {
+        $set: {
+          [`prescriptions.${ref.lineIndex}.dispensedAt`]: now,
+          [`prescriptions.${ref.lineIndex}.dispensing`]:  dispensingId,
+        },
+      },
+      session ? { session } : {},
+    );
+  }
+}
 
 // ── Historique patient ────────────────────────────────────────────────────────
 
@@ -368,7 +489,7 @@ export const getPatientDispensings = async (req: Request, res: Response) => {
     const { patientId } = req.params;
 
     if (user.role === 'patient') {
-      const patient = await Patient.findOne({ user: user._id });
+      const patient = await Patient.findOne({ user: user.id });
       if (!patient || patient._id.toString() !== patientId) {
         return res.status(403).json({ message: 'Accès refusé' });
       }
@@ -380,7 +501,7 @@ export const getPatientDispensings = async (req: Request, res: Response) => {
       .sort({ dispensedAt: -1 });
 
     res.json({ dispensings });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 // ── Mouvements de stock ───────────────────────────────────────────────────────
@@ -407,7 +528,7 @@ export const getMovements = async (req: Request, res: Response) => {
       .limit(+limit);
 
     res.json({ movements, total, page: +page, totalPages: Math.ceil(total / +limit) });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };
 
 // ── Alertes stock ────────────────────────────────────────────────────────────
@@ -433,5 +554,5 @@ export const getAlerts = async (req: Request, res: Response) => {
     }).populate('drug', 'name brandName form dosage');
 
     res.json({ lowStock, expiringBatches, alertCount: lowStock.length + expiringBatches.length });
-  } catch (e) { res.status(500).json({ message: 'Erreur serveur' }); }
+  } catch (e) { sendError(req, res, e); }
 };

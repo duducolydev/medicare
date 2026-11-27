@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Badge, Button } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
+import { useDateFormatter } from '../context/SettingsContext';
 import { api } from '../services/api';
 import {
   getStats, getRequests, createRequest, updateRequest, deleteRequest,
@@ -29,23 +30,9 @@ const VEHICLE_TYPE_ICON: Record<VehicleType, string> = {
   ambulance: 'truck', transfer: 'truck', utility: 'package',
 };
 
-const STAFF_POSITIONS = [
-  'Infirmier(ère)', 'Aide-soignant(e)', 'Secrétaire médical(e)',
-  'Technicien(ne) de laboratoire', 'Technicien(ne) d\'imagerie',
-  'Sage-femme', 'Préparateur(trice) en pharmacie',
-  'Ambulancier(ère)', 'Chauffeur',
-  'Agent de sécurité', 'Agent d\'entretien', 'Administratif(ve)', 'Autre',
-];
-const DRIVER_POSITIONS = ['Chauffeur', 'Ambulancier(ère)'];
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function fmtDate(d: string) {
-  return new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
-}
-function fmtDatetime(d: string) {
-  return new Date(d).toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
-}
 function daysUntil(d: string) {
   return Math.ceil((new Date(d).getTime() - Date.now()) / 86_400_000);
 }
@@ -132,7 +119,7 @@ function StatCard({ label, value, icon, color, sub }: { label: string; value: st
 
 // ── Modale demande de transport ───────────────────────────────────────────────
 
-type PatEntry = { _id: string; patientNumber?: string; user: { firstName: string; lastName: string } };
+type PatEntry = { _id: string; patientId?: string; user: { firstName: string; lastName: string } };
 
 function RequestModal({ initial, patients, onClose, onSaved }: {
   initial?: TransportRequest; patients: PatEntry[];
@@ -149,7 +136,7 @@ function RequestModal({ initial, patients, onClose, onSaved }: {
   const [error,     setError]     = useState('');
 
   const inp: React.CSSProperties = { width: '100%', padding: '9px 12px', borderRadius: 9, border: '1.5px solid var(--neutral-200)', fontSize: 13, boxSizing: 'border-box', fontFamily: 'inherit' };
-  const patOpts = [{ value: '', label: '— Aucun (transport non patient) —' }, ...patients.map(p => ({ value: p._id, label: `${p.user.firstName} ${p.user.lastName}`, sub: p.patientNumber }))];
+  const patOpts = [{ value: '', label: '— Aucun (transport non patient) —' }, ...patients.map(p => ({ value: p._id, label: `${p.user.firstName} ${p.user.lastName}`, sub: p.patientId }))];
 
   const submit = async () => {
     if (!origin.trim() || !dest.trim() || !date) { setError('Origine, destination et date requises.'); return; }
@@ -245,6 +232,7 @@ function AssignModal({ request, drivers, vehicles, onClose, onSaved }: {
   request: TransportRequest; drivers: Driver[]; vehicles: Vehicle[];
   onClose: () => void; onSaved: (r: TransportRequest) => void;
 }) {
+  const { fmtDateTime: fmtDatetime } = useDateFormatter();
   const [driverId,  setDriverId]  = useState(request.driver?._id ?? '');
   const [vehicleId, setVehicleId] = useState(request.vehicle?._id ?? '');
   const [loading,   setLoading]   = useState(false);
@@ -429,10 +417,10 @@ function VehicleCard({ vehicle, isAdmin, onUpdate, onDelete }: {
   vehicle: Vehicle; isAdmin: boolean;
   onUpdate: (v: Vehicle) => void; onDelete: (id: string) => void;
 }) {
+  const { fmtDate } = useDateFormatter();
   const [editModal,  setEditModal]  = useState(false);
   const [deleting,   setDeleting]   = useState(false);
   const color  = VEHICLE_STATUS_COLOR[vehicle.status];
-  const today  = new Date();
   const nextMt = vehicle.nextMaintenance ? daysUntil(vehicle.nextMaintenance) : null;
   const maintenanceAlert = nextMt !== null && nextMt <= 30;
 
@@ -503,6 +491,7 @@ function RequestCard({ request, drivers, vehicles, isAdmin, onUpdate, onDelete }
   request: TransportRequest; drivers: Driver[]; vehicles: Vehicle[]; isAdmin: boolean;
   onUpdate: (r: TransportRequest) => void; onDelete: (id: string) => void;
 }) {
+  const { fmtDateTime: fmtDatetime } = useDateFormatter();
   const [assignModal, setAssignModal] = useState(false);
   const [editModal,   setEditModal]   = useState(false);
   const [loading,     setLoading]     = useState(false);

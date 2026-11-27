@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Badge, Button } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
+import { useDateFormatter } from '../context/SettingsContext';
 import {
   getInterventions, createIntervention, updateIntervention, getStats,
   getRooms, createRoom, updateRoom, deleteRoom,
@@ -52,15 +53,6 @@ const COMMON_TYPES = [
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function fmtTime(d: string | Date): string {
-  return new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-}
-function fmtDate(d: string | Date): string {
-  return new Date(d).toLocaleDateString('fr-FR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
-}
-function fmtShortDate(d: string | Date): string {
-  return new Date(d).toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: 'short' });
-}
 function toDateKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 }
@@ -366,6 +358,7 @@ function PlanModal({ initial, doctors, patients, rooms, occupiedRoomIds, onClose
   const [priority, setPriority]     = useState<InterventionPriority>(initial?.priority ?? 'elective');
   const [anesType, setAnesType]     = useState<AnesthesiaType>(initial?.anesthesiaType ?? 'general');
   const [preOpNotes, setPreOpNotes] = useState(initial?.preOpNotes ?? '');
+  const [fee, setFee]               = useState(String(initial?.fee ?? ''));
   const [loading, setLoading]       = useState(false);
   const [error, setError]           = useState('');
 
@@ -398,6 +391,7 @@ function PlanModal({ initial, doctors, patients, rooms, occupiedRoomIds, onClose
         estimatedDuration: Number(duration) || 60,
         priority, anesthesiaType: anesType,
         preOpNotes: preOpNotes.trim() || undefined,
+        fee: Number(fee) || 0,
       };
       const saved = initial
         ? await updateIntervention(initial._id, payload)
@@ -478,6 +472,15 @@ function PlanModal({ initial, doctors, patients, rooms, occupiedRoomIds, onClose
                     </button>
                   ))}
                 </div>
+              </div>
+            </div>
+
+            {/* Honoraires — utilisés pour facturer l'acte une fois l'intervention terminée */}
+            <div>
+              <label style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--neutral-700)', display: 'block', marginBottom: 5 }}>Honoraires de l'acte</label>
+              <input type="number" value={fee} onChange={e => setFee(e.target.value)} style={inp} min={0} placeholder="Ex : 250000"/>
+              <div style={{ fontSize: 11, color: 'var(--neutral-400)', marginTop: 4 }}>
+                Montant facturé au patient. Laisser vide ou à 0 si l'acte n'est pas facturé.
               </div>
             </div>
 
@@ -571,6 +574,7 @@ function InterventionCard({ intervention, isAdmin, onUpdate, onEdit }: {
   intervention: BlocIT; isAdmin: boolean;
   onUpdate: (i: BlocIT) => void; onEdit: (i: BlocIT) => void;
 }) {
+  const { fmtTime } = useDateFormatter();
   const [expanded, setExpanded]       = useState(false);
   const [completeModal, setCompleteModal] = useState(false);
   const [updating, setUpdating]       = useState(false);
@@ -701,6 +705,7 @@ function InterventionCard({ intervention, isAdmin, onUpdate, onEdit }: {
 
 export default function Bloc() {
   const { user } = useAuth();
+  const { fmtDate, fmtDate: fmtShortDate } = useDateFormatter();
   const isAdmin  = user?.role === 'admin' || user?.role === 'staff';
 
   const [interventions, setInterventions] = useState<BlocIT[]>([]);

@@ -339,11 +339,11 @@ export default function TabVitrine() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>
           {blogPosts.map(p => (
             <div key={p._id} style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '12px 16px', border: '1px solid var(--neutral-100)', borderRadius: 10, background: 'white' }}>
-              <div style={{ width: 8, height: 8, borderRadius: 999, background: p.isPublished ? 'var(--success-500)' : 'var(--neutral-300)', flexShrink: 0 }}/>
+              <div style={{ width: 8, height: 8, borderRadius: 999, background: p.publishedAt ? 'var(--success-500)' : 'var(--neutral-300)', flexShrink: 0 }}/>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 600, fontSize: 13.5, color: 'var(--neutral-900)' }}>{p.title}</div>
                 <div style={{ fontSize: 12, color: 'var(--neutral-500)' }}>
-                  {p.category} · {p.author} · {p.isPublished ? 'Publié' : 'Brouillon'}
+                  {p.category} · {p.author} · {p.publishedAt ? 'Publié' : 'Brouillon'}
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
@@ -389,7 +389,7 @@ export default function TabVitrine() {
               <textarea value={bForm.excerpt ?? ''} onChange={e => setBForm(p => ({ ...p, excerpt: e.target.value }))} rows={2} style={{ ...inputStyle, resize: 'vertical' }}/>
             </Field>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13.5, marginBottom: 16 }}>
-              <input type="checkbox" checked={bForm.isPublished ?? false} onChange={e => setBForm(p => ({ ...p, isPublished: e.target.checked }))}/>
+              <input type="checkbox" checked={!!bForm.publishedAt} onChange={e => setBForm(p => ({ ...p, publishedAt: e.target.checked ? (p.publishedAt ?? new Date().toISOString()) : undefined }))}/>
               Publier immédiatement
             </label>
             <div style={{ display: 'flex', gap: 8 }}>

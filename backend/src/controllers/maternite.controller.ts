@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { nextSequence, maxExistingSeq } from '../models/counter.model';
 import { Pregnancy } from '../models/pregnancy.model';
 import { Delivery }  from '../models/delivery.model';
 import { AppError }  from '../middlewares/error.middleware';
@@ -17,15 +18,15 @@ const DEL_POP = [
 ];
 
 async function nextPregNumber(): Promise<string> {
-  const year  = new Date().getFullYear();
-  const count = await Pregnancy.countDocuments();
-  return `MAT-${year}-${String(count + 1).padStart(4, '0')}`;
+  const year   = new Date().getFullYear();
+  const prefix = `MAT-${year}-`;
+  return nextSequence('pregnancy:' + year, prefix, 4, () => maxExistingSeq(Pregnancy, 'pregnancyNumber', prefix));
 }
 
 async function nextDelNumber(): Promise<string> {
-  const year  = new Date().getFullYear();
-  const count = await Delivery.countDocuments();
-  return `ACC-${year}-${String(count + 1).padStart(4, '0')}`;
+  const year   = new Date().getFullYear();
+  const prefix = `ACC-${year}-`;
+  return nextSequence('delivery:' + year, prefix, 4, () => maxExistingSeq(Delivery, 'deliveryNumber', prefix));
 }
 
 // GET /maternite/stats
@@ -86,6 +87,7 @@ export const getDeliveries = async (req: Request, res: Response, next: NextFunct
     const { status } = req.query;
     const filter: Record<string, unknown> = {};
     if (status) filter.status = status;
+    if (req.query.patient) filter.patient = req.query.patient;
     const deliveries = await Delivery.find(filter)
       .populate(DEL_POP as never)
       .sort({ deliveryDate: -1 })
@@ -110,7 +112,7 @@ export const createDelivery = async (req: Request, res: Response, next: NextFunc
 // PATCH /maternite/deliveries/:id
 export const updateDelivery = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const allowed = ['status','deliveryType','deliveryDate','babyGender','babyWeight','babyHeight','apgar1','apgar5','complications','notes','doctor'];
+    const allowed = ['status','deliveryType','deliveryDate','babyGender','babyWeight','babyHeight','apgar1','apgar5','complications','notes','doctor','fee'];
     const update: Record<string, unknown> = {};
     allowed.forEach(k => { if (req.body[k] !== undefined) update[k] = req.body[k]; });
     const delivery = await Delivery.findByIdAndUpdate(req.params.id, update, { new: true, runValidators: true })

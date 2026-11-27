@@ -32,6 +32,13 @@ import { StockBatch }    from './models/stock-batch.model';
 import { Dispensing }    from './models/dispensing.model';
 import { StockMovement } from './models/stock-movement.model';
 import { Invoice }       from './models/invoice.model';
+import { Payment }       from './models/payment.model';
+import { CashSession }   from './models/cash-session.model';
+import { Insurer }       from './models/insurer.model';
+import { Claim }         from './models/claim.model';
+import { AdmissionRequest } from './models/admission-request.model';
+import { Report }        from './models/report.model';
+import { generateReport } from './services/report.service';
 import { MedicalRecord } from './models/medical-record.model';
 import { DoctorRating }  from './models/doctor-rating.model';
 import { BlogPost }      from './models/blog-post.model';
@@ -115,6 +122,12 @@ async function seed() {
     Dispensing.deleteMany({}),
     StockMovement.deleteMany({}),
     Invoice.deleteMany({}),
+    Payment.deleteMany({}),
+    CashSession.deleteMany({}),
+    Insurer.deleteMany({}),
+    Claim.deleteMany({}),
+    AdmissionRequest.deleteMany({}),
+    Report.deleteMany({}),
     MedicalRecord.deleteMany({}),
     DoctorRating.deleteMany({}),
     BlogPost.deleteMany({}),
@@ -841,7 +854,7 @@ async function seed() {
   ]);
 
   // FAC-2026-0001 — Cheikh Ndiaye — Renouvellement diabète — Payée (espèces)
-  await Invoice.create({
+  const fac1 = await Invoice.create({
     invoiceNumber: 'FAC-2026-0001',
     patient:    patients[1].patient._id,
     dispensings: inv_d1 ? [inv_d1._id] : [],
@@ -851,13 +864,13 @@ async function seed() {
       { description: 'Acide acétylsalicylique 100 mg', quantity: 30, unitPrice: 60,  totalPrice: 1800, type: 'pharmacy' },
     ],
     subtotal: 7200, discount: 0, totalAmount: 7200,
-    status: 'paid', paymentMethod: 'cash', paidAt: minsAgoD(115),
+    status: 'paid', paymentMethod: 'cash', paidAt: minsAgoD(115), amountPaid: 7200,
     notes: 'Renouvellement ordonnance mensuelle — Diabète type 2',
     createdBy: admin._id,
   });
 
-  // FAC-2026-0002 — Awa Sarr — Traitement HTA + dyslipidémie — Envoyée
-  await Invoice.create({
+  // FAC-2026-0002 — Awa Sarr — Traitement HTA + dyslipidémie — Acompte versé
+  const fac2 = await Invoice.create({
     invoiceNumber: 'FAC-2026-0002',
     patient:    patients[0].patient._id,
     dispensings: inv_d2 ? [inv_d2._id] : [],
@@ -868,7 +881,7 @@ async function seed() {
     ],
     subtotal: 27000, discount: 21600, totalAmount: 5400,
     insuranceProvider: 'IPM Sonatel', insuranceCoverage: 80,
-    status: 'sent', sentAt: minsAgoD(230),
+    status: 'partial', sentAt: minsAgoD(230), amountPaid: 2400,
     createdBy: admin._id,
   });
 
@@ -907,7 +920,7 @@ async function seed() {
   });
 
   // FAC-2026-0005 — Babacar Guèye — Antibiothérapie — Payée (mobile money)
-  await Invoice.create({
+  const fac5 = await Invoice.create({
     invoiceNumber: 'FAC-2026-0005',
     patient:    patients[7].patient._id,
     dispensings: inv_d3 ? [inv_d3._id] : [],
@@ -916,12 +929,12 @@ async function seed() {
       { description: 'Ibuprofène 400 mg',   quantity: 15, unitPrice: 75,  totalPrice: 1125, type: 'pharmacy' },
     ],
     subtotal: 4275, discount: 0, totalAmount: 4275,
-    status: 'paid', paymentMethod: 'mobile_money', paidAt: minsAgoD(40),
+    status: 'paid', paymentMethod: 'mobile_money', paidAt: minsAgoD(40), amountPaid: 4275,
     createdBy: admin._id,
   });
 
   // FAC-2026-0006 — Cheikh Ndiaye — Bilan trimestriel labo — Payée (assurance)
-  await Invoice.create({
+  const fac6 = await Invoice.create({
     invoiceNumber: 'FAC-2026-0006',
     patient:    patients[1].patient._id,
     labRequests: inv_lr3 ? [inv_lr3._id] : [],
@@ -931,11 +944,257 @@ async function seed() {
     ],
     subtotal: 10500, discount: 7350, totalAmount: 3150,
     insuranceProvider: 'NSIA', insuranceCoverage: 70,
-    status: 'paid', paymentMethod: 'insurance', paidAt: minsAgoD(100),
+    status: 'paid', paymentMethod: 'insurance', paidAt: minsAgoD(100), amountPaid: 3150,
     createdBy: admin._id,
   });
 
-  console.log('🧾 6 factures créées (3 payées, 1 envoyée, 2 brouillons)');
+  console.log('🧾 6 factures créées (3 payées, 1 acompte, 2 brouillons)');
+
+  // 12 bis. Caisse : sessions et reçus ────────────────────────────────────────
+  // Une session ouverte (la journée en cours) et une session clôturée la veille,
+  // pour que l'écran Caisse ait de quoi montrer dès la première connexion.
+  await CashSession.create({
+    sessionNumber: 'CAI-2026-0001',
+    cashier:  admin._id,
+    status:   'closed',
+    openedAt: new Date(Date.now() - 32 * 3600_000),
+    openingFloat: 50_000,
+    movements: [
+      { type: 'out', amount: 5_000, reason: 'Achat fournitures accueil', at: new Date(Date.now() - 27 * 3600_000), by: admin._id },
+    ],
+    closedAt:     new Date(Date.now() - 24 * 3600_000),
+    expectedCash: 48_150,
+    countedCash:  48_000,
+    variance:     -150,
+    closingNotes: 'Écart de 150 FCFA — appoint non retrouvé.',
+    closedBy:     admin._id,
+  });
+
+  const openSession = await CashSession.create({
+    sessionNumber: 'CAI-2026-0002',
+    cashier:  admin._id,
+    status:   'open',
+    openedAt: minsAgoD(240),
+    openingFloat: 50_000,
+    movements: [],
+  });
+
+  await Payment.create([
+    {
+      receiptNumber: 'REC-2026-0001',
+      invoice: fac1._id, patient: patients[1].patient._id,
+      amount: 7200, method: 'cash', session: openSession._id,
+      status: 'completed', paidAt: minsAgoD(115), receivedBy: admin._id,
+    },
+    {
+      receiptNumber: 'REC-2026-0002',
+      invoice: fac5._id, patient: patients[7].patient._id,
+      amount: 4275, method: 'wave', reference: 'WV-884213097',
+      status: 'completed', paidAt: minsAgoD(40), receivedBy: admin._id,
+    },
+    {
+      receiptNumber: 'REC-2026-0003',
+      invoice: fac6._id, patient: patients[1].patient._id,
+      amount: 3150, method: 'insurance', reference: 'NSIA-2026-4471',
+      payerName: 'NSIA Assurances',
+      status: 'completed', paidAt: minsAgoD(100), receivedBy: admin._id,
+    },
+    {
+      receiptNumber: 'REC-2026-0004',
+      invoice: fac2._id, patient: patients[0].patient._id,
+      amount: 2400, method: 'orange_money', reference: 'OM-77410268',
+      status: 'completed', paidAt: minsAgoD(90), receivedBy: admin._id,
+      notes: 'Acompte — solde à régler au prochain passage',
+    },
+    {
+      receiptNumber: 'REC-2026-0005',
+      patient: patients[4].patient._id,
+      amount: 10_000, method: 'cash', session: openSession._id,
+      status: 'completed', paidAt: minsAgoD(30), receivedBy: admin._id,
+      notes: 'Avance sur hospitalisation à venir',
+    },
+  ]);
+
+  console.log('💰 2 sessions de caisse et 5 reçus créés');
+
+  // 12 ter. Assurances : organismes payeurs et bordereaux ─────────────────────
+  // Référentiel des payeurs du marché sénégalais, avec des taux par type d'acte
+  // (une IPM couvre bien l'hospitalisation, beaucoup moins la pharmacie).
+  const insurers = await Insurer.create([
+    {
+      name: 'IPM Sonatel', code: 'IPMSON', type: 'ipm',
+      agreementNumber: 'CONV-IPM-2024-017', defaultCoverage: 80,
+      rules: [
+        { lineType: 'consultation',    coverage: 80 },
+        { lineType: 'lab',             coverage: 80 },
+        { lineType: 'imagerie',        coverage: 70 },
+        { lineType: 'hospitalisation', coverage: 90 },
+        { lineType: 'bloc',            coverage: 85, ceiling: 1_500_000 },
+        { lineType: 'pharmacy',        coverage: 60 },
+      ],
+      contactName: 'Mme Fatou Ndoye', phone: '+221338391000', email: 'ipm@sonatel.sn',
+      address: 'Immeuble Sonatel, VDN, Dakar', paymentTermDays: 45, isActive: true,
+      createdBy: admin._id,
+    },
+    {
+      name: 'NSIA Assurances', code: 'NSIA', type: 'assurance',
+      agreementNumber: 'CONV-NSIA-2023-204', defaultCoverage: 70,
+      rules: [
+        { lineType: 'consultation', coverage: 70 },
+        { lineType: 'lab',          coverage: 70 },
+        { lineType: 'imagerie',     coverage: 65 },
+        { lineType: 'pharmacy',     coverage: 50, ceiling: 50_000 },
+        { lineType: 'maternite',    coverage: 80 },
+      ],
+      contactName: 'M. Alioune Sy', phone: '+221338495050', email: 'sante@nsia.sn',
+      address: '2 Place de l\'Indépendance, Dakar', paymentTermDays: 30, isActive: true,
+      createdBy: admin._id,
+    },
+    {
+      name: 'IPRES', code: 'IPRES', type: 'etat',
+      agreementNumber: 'CONV-IPRES-2022-008', defaultCoverage: 75,
+      rules: [
+        { lineType: 'all',      coverage: 75 },
+        { lineType: 'pharmacy', coverage: 55 },
+      ],
+      phone: '+221338890400', email: 'conventions@ipres.sn',
+      address: 'Avenue Général de Gaulle, Dakar', paymentTermDays: 60, isActive: true,
+      createdBy: admin._id,
+    },
+    {
+      name: 'Allianz Sénégal', code: 'ALLIANZ', type: 'assurance',
+      agreementNumber: 'CONV-ALZ-2025-061', defaultCoverage: 60,
+      rules: [
+        { lineType: 'consultation', coverage: 60 },
+        { lineType: 'pharmacy',     coverage: 60 },
+        { lineType: 'lab',          coverage: 55 },
+      ],
+      contactName: 'Mme Aïssatou Ba', phone: '+221338230909', email: 'sante@allianz.sn',
+      address: 'Rue Amadou Assane Ndoye, Dakar', paymentTermDays: 30, isActive: true,
+      createdBy: admin._id,
+    },
+    {
+      name: 'Mutuelle de Santé de Pikine', code: 'MUTPIK', type: 'mutuelle',
+      defaultCoverage: 50,
+      rules: [
+        { lineType: 'consultation', coverage: 50, ceiling: 5_000 },
+        { lineType: 'lab',          coverage: 40 },
+        { lineType: 'pharmacy',     coverage: 0 },
+      ],
+      contactName: 'M. Moussa Diagne', phone: '+221776104488',
+      address: 'Pikine Guinaw Rails, Dakar', paymentTermDays: 90, isActive: true,
+      notes: 'Pharmacie non couverte — à encaisser auprès du patient.',
+      createdBy: admin._id,
+    },
+  ]);
+
+  const insurerByName = new Map(insurers.map(i => [i.name, i]));
+  const ipm     = insurerByName.get('IPM Sonatel')!;
+  const nsia    = insurerByName.get('NSIA Assurances')!;
+  const ipres   = insurerByName.get('IPRES')!;
+  const allianz = insurerByName.get('Allianz Sénégal')!;
+
+  // Rattachement des dossiers patients au référentiel (les noms saisis à la
+  // main avant le module restent affichés tels quels)
+  await Promise.all([
+    Patient.updateMany({ 'insurance.provider': 'IPM Sonatel' }, { 'insurance.insurer': ipm._id }),
+    Patient.updateMany({ 'insurance.provider': 'NSIA' },        { 'insurance.insurer': nsia._id, 'insurance.provider': 'NSIA Assurances' }),
+    Patient.updateMany({ 'insurance.provider': 'IPRES' },       { 'insurance.insurer': ipres._id }),
+    Patient.updateMany({ 'insurance.provider': 'Allianz' },     { 'insurance.insurer': allianz._id, 'insurance.provider': 'Allianz Sénégal' }),
+  ]);
+
+  // Parts assureur des factures déjà émises
+  const insuredInvoices: [string, any][] = [
+    ['FAC-2026-0002', ipm],
+    ['FAC-2026-0003', nsia],
+    ['FAC-2026-0004', allianz],
+    ['FAC-2026-0006', nsia],
+  ];
+  for (const [number, ins] of insuredInvoices) {
+    const inv = await Invoice.findOne({ invoiceNumber: number });
+    if (!inv) continue;
+    inv.insurer         = ins._id;
+    inv.insurerAmount   = inv.discount;
+    inv.insuranceStatus = inv.discount > 0 ? 'pending' : undefined;
+    await inv.save();
+  }
+
+  // Bordereau transmis à l'IPM, réglé partiellement
+  const facIpm = await Invoice.findOne({ invoiceNumber: 'FAC-2026-0002' })
+    .populate({ path: 'patient', select: 'insurance user', populate: { path: 'user', select: 'firstName lastName' } });
+
+  if (facIpm) {
+    const patIpm = facIpm.patient as any;
+    const claim1 = await Claim.create({
+      claimNumber: 'BOR-2026-0001',
+      insurer:     ipm._id,
+      periodFrom:  new Date(Date.now() - 30 * 86400_000),
+      periodTo:    new Date(Date.now() - 1 * 86400_000),
+      lines: [{
+        invoice:       facIpm._id,
+        invoiceNumber: facIpm.invoiceNumber,
+        patient:       patIpm._id,
+        patientName:   `${patIpm.user.firstName} ${patIpm.user.lastName}`,
+        memberId:      patIpm.insurance?.memberId,
+        careDate:      (facIpm as any).createdAt,
+        amount:        facIpm.insurerAmount ?? 0,
+        status:        'pending',
+      }],
+      totalClaimed:  facIpm.insurerAmount ?? 0,
+      totalSettled:  15_000,
+      totalRejected: 0,
+      status:        'partial',
+      submittedAt:   new Date(Date.now() - 12 * 86400_000),
+      dueDate:       new Date(Date.now() + 33 * 86400_000),
+      settlements: [{
+        date:      new Date(Date.now() - 3 * 86400_000),
+        amount:    15_000,
+        method:    'bank_transfer',
+        reference: 'VIR-IPM-26-0914',
+        notes:     'Acompte sur bordereau de juin',
+        recordedBy: admin._id,
+      }],
+      notes:     'Reste à recevoir : solde annoncé pour la prochaine échéance.',
+      createdBy: admin._id,
+    });
+    facIpm.insuranceStatus = 'claimed';
+    facIpm.claim = claim1._id as any;
+    await facIpm.save();
+  }
+
+  // Bordereau NSIA en préparation
+  const facNsia = await Invoice.findOne({ invoiceNumber: 'FAC-2026-0006' })
+    .populate({ path: 'patient', select: 'insurance user', populate: { path: 'user', select: 'firstName lastName' } });
+
+  if (facNsia) {
+    const patNsia = facNsia.patient as any;
+    const claim2 = await Claim.create({
+      claimNumber: 'BOR-2026-0002',
+      insurer:     nsia._id,
+      periodFrom:  new Date(Date.now() - 15 * 86400_000),
+      periodTo:    new Date(),
+      lines: [{
+        invoice:       facNsia._id,
+        invoiceNumber: facNsia.invoiceNumber,
+        patient:       patNsia._id,
+        patientName:   `${patNsia.user.firstName} ${patNsia.user.lastName}`,
+        memberId:      patNsia.insurance?.memberId,
+        careDate:      (facNsia as any).createdAt,
+        amount:        facNsia.insurerAmount ?? 0,
+        status:        'pending',
+      }],
+      totalClaimed:  facNsia.insurerAmount ?? 0,
+      totalSettled:  0,
+      totalRejected: 0,
+      status:        'draft',
+      createdBy:     admin._id,
+    });
+    facNsia.insuranceStatus = 'claimed';
+    facNsia.claim = claim2._id as any;
+    await facNsia.save();
+  }
+
+  console.log('🛡️  5 organismes payeurs et 2 bordereaux créés');
 
   // 13. Consultations passées (MedicalRecord) ───────────────────────────────────
   // doctors: [0]=Diallo(Cardio) [1]=Sow(Pédiatre) [2]=Ndiaye(Gynéco) [3]=Touré(Généraliste)
@@ -1523,17 +1782,91 @@ async function seed() {
 
   console.log(`🛏️  ${rooms.length} chambres créées · 🏥 ${admissions.length} hospitalisations (4 actives, 1 sortie)`);
 
+  // 17 bis. Bureau des entrées : dossiers d'admission ─────────────────────────
+  // Trois situations typiques du guichet : une entrée programmée dont l'acompte
+  // est partiellement versé, une urgence à régulariser, et un dossier déjà admis
+  // rattaché à une hospitalisation réelle.
+  const ipmSonatel = await Insurer.findOne({ code: 'IPMSON' });
+  const admReqDays = (n: number) => new Date(Date.now() + n * 86400_000);
+
+  const admissionRequests = await AdmissionRequest.create([
+    {
+      requestNumber: 'ADM-2026-0001',
+      patient:    patients[6].patient._id,          // Rokhaya Mbaye — IPM Sonatel
+      department: deptMap['gyno'],
+      doctor:     doctors[2].doctor._id,
+      type:       'programmee',
+      origin:     'consultation',
+      status:     'approved',
+      plannedDate: admReqDays(2),
+      motif:      'Césarienne programmée à 39 semaines',
+      diagnosis:  'Utérus bicicatriciel',
+      expectedDays: 4,
+      insurer:      ipmSonatel?._id,
+      coverageRate: 80,
+      depositRequired: 150_000,
+      depositPaid:     0,
+      formalities: { identityVerified: true, consentSigned: true, insuranceVerified: true, depositSettled: false },
+      accompanyingPerson: { name: 'Modou Mbaye', phone: '+221776104499', relationship: 'Époux' },
+      roomRef:   roomByNum['MAT-1']?._id,
+      notes:     'Prévoir pédiatre en salle. Acompte à encaisser avant l\'entrée.',
+      approvedBy: admin._id,
+      approvedAt: new Date(Date.now() - 2 * 3600_000),
+      createdBy:  admin._id,
+    },
+    {
+      requestNumber: 'ADM-2026-0002',
+      patient:    patients[3].patient._id,          // Ibrahima Baldé — IPRES
+      department: deptMap['general'],
+      doctor:     doctors[3].doctor._id,
+      type:       'urgence',
+      origin:     'urgences',
+      status:     'pending',
+      plannedDate: new Date(),
+      motif:      'Décompensation diabétique — surveillance 48 h',
+      expectedDays: 2,
+      depositRequired: 50_000,
+      depositPaid:     0,
+      formalities: { identityVerified: true, consentSigned: false, insuranceVerified: false, depositSettled: false },
+      notes:      'Entré par les urgences : formalités à régulariser auprès de la famille.',
+      createdBy:  admin._id,
+    },
+    {
+      requestNumber: 'ADM-2026-0003',
+      patient:    patients[1].patient._id,          // Cheikh Ndiaye — déjà hospitalisé
+      department: deptMap['general'],
+      doctor:     doctors[3].doctor._id,
+      type:       'programmee',
+      origin:     'consultation',
+      status:     'admitted',
+      plannedDate: new Date(Date.now() - 2 * 86400_000),
+      motif:      'Bilan et équilibration du traitement antidiabétique',
+      expectedDays: 3,
+      depositRequired: 0,
+      depositPaid:     0,
+      formalities: { identityVerified: true, consentSigned: true, insuranceVerified: true, depositSettled: true },
+      admission:  admissions[1]._id,
+      admittedAt: admissions[1].admissionDate,
+      roomRef:    roomByNum['401']?._id,
+      bedNumber:  'A',
+      createdBy:  admin._id,
+    },
+  ]);
+
+  console.log(`📝 ${admissionRequests.length} dossiers d'admission créés (1 validé, 1 à régulariser, 1 admis)`);
+
   // ── Personnel soignant (infirmier·ère·s + secrétaire) ────────────────────────
   const nurseRole     = roleMap['nurse'];
   const secretaryRole = roleMap['secretary'];
+  const driverRole    = roleMap['driver'];
 
   const STAFF_DATA = [
     { firstName: 'Aminata', lastName: 'Dieng',  email: 'a.dieng@medicare.sn',  roleRef: nurseRole,     phone: '+221771234560', position: "Infirmier(ère)" },
     { firstName: 'Mamadou', lastName: 'Kane',   email: 'm.kane@medicare.sn',   roleRef: nurseRole,     phone: '+221771234561', position: "Infirmier(ère)" },
     { firstName: 'Seynabou',lastName: 'Ba',     email: 's.ba@medicare.sn',     roleRef: nurseRole,     phone: '+221771234562', position: "Infirmier(ère)" },
     { firstName: 'Coumba',  lastName: 'Faye',   email: 'c.faye@medicare.sn',   roleRef: secretaryRole, phone: '+221771234563', position: 'Secrétaire médical(e)' },
-    { firstName: 'Oumar',   lastName: 'Mboup',  email: 'o.mboup@medicare.sn',  roleRef: nurseRole,     phone: '+221771234564', position: 'Chauffeur',         driverLicense: { number: 'DKR-B-2020-045789',  category: 'BC', expiryDate: new Date('2027-06-15') } },
-    { firstName: 'Pape',    lastName: 'Diatta', email: 'p.diatta@medicare.sn', roleRef: nurseRole,     phone: '+221771234565', position: "Ambulancier(ère)", driverLicense: { number: 'DKR-BC-2019-032156', category: 'BC', expiryDate: new Date('2025-12-31') } },
+    { firstName: 'Oumar',   lastName: 'Mboup',  email: 'o.mboup@medicare.sn',  roleRef: driverRole,    phone: '+221771234564', position: 'Chauffeur',         driverLicense: { number: 'DKR-B-2020-045789',  category: 'BC', expiryDate: new Date('2027-06-15') } },
+    { firstName: 'Pape',    lastName: 'Diatta', email: 'p.diatta@medicare.sn', roleRef: driverRole,    phone: '+221771234565', position: "Ambulancier(ère)", driverLicense: { number: 'DKR-BC-2019-032156', category: 'BC', expiryDate: new Date('2025-12-31') } },
   ];
   const staffMembers: (typeof User.prototype)[] = [];
   for (const s of STAFF_DATA) {
@@ -2487,6 +2820,326 @@ async function seed() {
   ]);
   console.log('🚑 5 demandes de transport créées (1 en route, 2 assignées, 1 en attente, 1 terminée)');
 
+  // ── Volume historique 90 jours — analytics, comptabilité, portail ───────────
+  //
+  //  Objectif : rendre les graphiques analytiques et le module comptabilité vivants
+  //  pour la démo clinique privée.
+  //
+  //  Ajouts :
+  //    • 38 consultations passées (3 mois d'historique)
+  //    • 40 factures distribuées sur 3 mois (consultation, pharma, labo)
+  //    • 12 demandes labo supplémentaires complètes
+  //    • 60+ transactions comptables (recettes + dépenses mensuelles)
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  const dateAt = (daysBack: number, hour = 10, min = 0) => {
+    const d = new Date();
+    d.setDate(d.getDate() - daysBack);
+    d.setHours(hour, min, 0, 0);
+    return d;
+  };
+
+  // ── 38 consultations volumiques (appointment + medicalRecord + invoice) ────
+
+  let invNo = 7;   // FAC-2026-0007 →
+  let txNo  = 1;   // COMPTA-2026-0001 →
+  let labNo = 6;   // REQ-2026-0006 →
+
+  const nextInv = () => `FAC-2026-${String(invNo++).padStart(4,'0')}`;
+  const nextTx  = () => `COMPTA-2026-${String(txNo++).padStart(4,'0')}`;
+  const nextLab = () => `REQ-2026-${String(labNo++).padStart(4,'0')}`;
+
+  // pi=patient index, di=doctor index, deptCode, fee, days=days ago, h=hour
+  // payMethod: 'cash'|'mobile_money'|'insurance'|'wave'|'card'
+  // insured: whether to apply insurance discount (60-80%)
+  type VolConsult = {
+    pi: number; di: number; deptCode: string; fee: number;
+    days: number; h: number;
+    type: 'in-person' | 'teleconsultation';
+    motif: string; diag: string;
+    payMethod: 'cash' | 'mobile_money' | 'insurance' | 'wave' | 'card';
+    insProvider?: string; insCoverage?: number;
+    extraLines?: { description: string; quantity: number; unitPrice: number; type: string }[];
+  };
+
+  const volConsults: VolConsult[] = [
+    // ─── MOIS -3 (70 – 90 jours) ─────────────────────────────────────────────
+    { pi:0, di:0, deptCode:'cardio',    fee:25000, days:90, h:9,  type:'in-person',      motif:'Bilan cardiologique 3 mois',       diag:'HTA — contrôle suboptimal',               payMethod:'cash' },
+    { pi:1, di:3, deptCode:'general',   fee:15000, days:87, h:10, type:'in-person',      motif:'Suivi diabète',                    diag:'Diabète type 2 — HbA1c 8.8%',            payMethod:'insurance', insProvider:'NSIA',       insCoverage:70 },
+    { pi:5, di:0, deptCode:'cardio',    fee:25000, days:84, h:11, type:'in-person',      motif:'Suivi post-IDM 3 mois',            diag:'Récupération cardiaque en cours',         payMethod:'insurance', insProvider:'NSIA',       insCoverage:65 },
+    { pi:2, di:2, deptCode:'gyno',      fee:22000, days:81, h:14, type:'in-person',      motif:'Bilan gynécologique annuel',       diag:'Examen sans anomalie',                    payMethod:'cash' },
+    { pi:4, di:1, deptCode:'pediatric', fee:20000, days:79, h:9,  type:'in-person',      motif:'Contrôle asthme',                  diag:'Asthme modéré — amélioration',            payMethod:'insurance', insProvider:'Allianz',    insCoverage:60,
+      extraLines:[{ description:'Salbutamol 100 µg (flacon)', quantity:1, unitPrice:1500, type:'pharmacy' }] },
+    { pi:6, di:2, deptCode:'gyno',      fee:22000, days:76, h:14, type:'in-person',      motif:'Bilan gynécologique',              diag:'Examen normal',                           payMethod:'cash' },
+    { pi:3, di:3, deptCode:'general',   fee:15000, days:73, h:10, type:'in-person',      motif:'Diabète + obésité suivi',          diag:'Diabète déséquilibré',                    payMethod:'insurance', insProvider:'IPRES',      insCoverage:75 },
+    { pi:7, di:3, deptCode:'general',   fee:15000, days:71, h:11, type:'in-person',      motif:'Infection respiratoire',           diag:'Bronchite aiguë',                         payMethod:'mobile_money',
+      extraLines:[{ description:'Amoxicilline 500 mg × 21', quantity:21, unitPrice:150, type:'pharmacy' }] },
+
+    // ─── MOIS -2 (40 – 69 jours) ─────────────────────────────────────────────
+    { pi:0, di:0, deptCode:'cardio',    fee:25000, days:66, h:9,  type:'in-person',      motif:'Contrôle mensuel HTA',             diag:'HTA légèrement améliorée',               payMethod:'insurance', insProvider:'IPM Sonatel', insCoverage:80 },
+    { pi:1, di:3, deptCode:'general',   fee:12000, days:63, h:16, type:'teleconsultation',motif:'Résultats HbA1c',                 diag:'Diabète — ajustement thérapeutique',      payMethod:'cash' },
+    { pi:5, di:0, deptCode:'cardio',    fee:25000, days:59, h:11, type:'in-person',      motif:'Bilan cardiaque mensuel',          diag:'FEVG améliorée à 48%',                   payMethod:'insurance', insProvider:'NSIA',       insCoverage:65,
+      extraLines:[{ description:'Analyse NFS', quantity:1, unitPrice:5000, type:'lab' }, { description:'Analyse CRP', quantity:1, unitPrice:3000, type:'lab' }] },
+    { pi:3, di:0, deptCode:'cardio',    fee:25000, days:56, h:9,  type:'in-person',      motif:'Bilan cardiovasculaire',           diag:'HTA grade 2 + comorbidités',             payMethod:'insurance', insProvider:'IPRES',      insCoverage:75 },
+    { pi:6, di:2, deptCode:'gyno',      fee:22000, days:54, h:14, type:'in-person',      motif:'Suivi prénatal 2ème T',           diag:'Grossesse 18SA normale',                 payMethod:'cash' },
+    { pi:4, di:1, deptCode:'pediatric', fee:20000, days:51, h:9,  type:'in-person',      motif:'Suivi asthme mensuel',             diag:'Asthme bien contrôlé',                   payMethod:'insurance', insProvider:'Allianz',    insCoverage:60 },
+    { pi:2, di:2, deptCode:'gyno',      fee:22000, days:48, h:14, type:'in-person',      motif:'Suivi endométriose',               diag:'Douleurs réduites sous COC',             payMethod:'card' },
+    { pi:7, di:3, deptCode:'general',   fee:15000, days:46, h:10, type:'in-person',      motif:'Contrôle post-pneumonie',          diag:'Guérison complète',                      payMethod:'cash' },
+    { pi:0, di:3, deptCode:'general',   fee:15000, days:43, h:9,  type:'in-person',      motif:'Céphalées — médecine générale',   diag:'Céphalées de tension',                   payMethod:'insurance', insProvider:'IPM Sonatel', insCoverage:80,
+      extraLines:[{ description:'Paracétamol 1000 mg × 20', quantity:20, unitPrice:50, type:'pharmacy' }] },
+    { pi:1, di:3, deptCode:'general',   fee:15000, days:40, h:10, type:'in-person',      motif:'Suivi diabète mensuel',            diag:'Diabète — objectif partiellement atteint',payMethod:'insurance', insProvider:'NSIA',       insCoverage:70 },
+
+    // ─── MOIS -1 (15 – 39 jours) ─────────────────────────────────────────────
+    { pi:5, di:0, deptCode:'cardio',    fee:25000, days:37, h:11, type:'in-person',      motif:'Bilan trimestriel post-IDM',       diag:'Excellent pronostic',                    payMethod:'insurance', insProvider:'NSIA',       insCoverage:65 },
+    { pi:6, di:2, deptCode:'gyno',      fee:22000, days:34, h:14, type:'in-person',      motif:'Suivi prénatal 3ème T',           diag:'Grossesse 22SA conforme',                payMethod:'cash' },
+    { pi:3, di:3, deptCode:'general',   fee:15000, days:31, h:10, type:'in-person',      motif:'Contrôle glycémique',              diag:'Diabète sous contrôle amélioré',         payMethod:'insurance', insProvider:'IPRES',      insCoverage:75 },
+    { pi:4, di:1, deptCode:'pediatric', fee:20000, days:29, h:9,  type:'in-person',      motif:'Angine bactérienne',               diag:'Angine — antibiothérapie prescrite',     payMethod:'cash',
+      extraLines:[{ description:'Amoxicilline 500 mg × 15', quantity:15, unitPrice:150, type:'pharmacy' }, { description:'Paracétamol 1000 mg × 15', quantity:15, unitPrice:50, type:'pharmacy' }] },
+    { pi:2, di:2, deptCode:'gyno',      fee:22000, days:26, h:14, type:'in-person',      motif:'Résultats IRM pelvienne',         diag:'Endométriose confirmée — traitement',    payMethod:'wave' },
+    { pi:7, di:3, deptCode:'general',   fee:15000, days:24, h:10, type:'in-person',      motif:'Bilan santé jeune adulte',         diag:'Bonne santé — vaccins mis à jour',       payMethod:'mobile_money' },
+    { pi:0, di:0, deptCode:'cardio',    fee:25000, days:19, h:9,  type:'in-person',      motif:'Bilan semestriel cardiologie',    diag:'HTA mieux équilibrée',                   payMethod:'insurance', insProvider:'IPM Sonatel', insCoverage:80 },
+    { pi:1, di:3, deptCode:'general',   fee:15000, days:16, h:10, type:'in-person',      motif:'Gastroentérite aiguë',            diag:'GEA virale — réhydratation orale',        payMethod:'cash' },
+
+    // ─── SEMAINE EN COURS (2 – 14 jours) ─────────────────────────────────────
+    { pi:5, di:0, deptCode:'cardio',    fee:25000, days:13, h:11, type:'in-person',      motif:'Contrôle mensuel cardio',          diag:'Stabilisation satisfaisante',            payMethod:'insurance', insProvider:'NSIA',       insCoverage:65 },
+    { pi:6, di:2, deptCode:'gyno',      fee:22000, days:10, h:14, type:'in-person',      motif:'Suivi prénatal 26SA',             diag:'Grossesse conforme au terme',            payMethod:'cash' },
+    { pi:3, di:3, deptCode:'general',   fee:15000, days: 8, h:10, type:'in-person',      motif:'Douleurs articulaires',           diag:'Arthralgie — AINS prescrit',             payMethod:'insurance', insProvider:'IPRES',      insCoverage:75 },
+    { pi:4, di:1, deptCode:'pediatric', fee:20000, days: 6, h:9,  type:'in-person',      motif:'Contrôle asthme',                 diag:'Asthme contrôlé — traitement maintenu', payMethod:'insurance', insProvider:'Allianz',    insCoverage:60 },
+    { pi:0, di:0, deptCode:'cardio',    fee:25000, days: 5, h:9,  type:'in-person',      motif:'Contrôle post-urgence HTA',       diag:'TA normalisée — traitement adapté',      payMethod:'insurance', insProvider:'IPM Sonatel', insCoverage:80 },
+    { pi:7, di:3, deptCode:'general',   fee:15000, days: 4, h:10, type:'in-person',      motif:'Consultation générale',           diag:'Rhinopharyngite virale',                 payMethod:'cash' },
+    { pi:2, di:2, deptCode:'gyno',      fee:22000, days: 3, h:14, type:'in-person',      motif:'Suivi gynécologique',             diag:'État stable sous traitement hormonal',  payMethod:'mobile_money' },
+    { pi:1, di:3, deptCode:'general',   fee:15000, days: 2, h:10, type:'teleconsultation',motif:'Résultats labo — glycémie',      diag:'Glycémie mieux contrôlée',               payMethod:'cash' },
+    { pi:5, di:0, deptCode:'cardio',    fee:25000, days: 1, h:11, type:'in-person',      motif:'Contrôle tensionnel urgence',     diag:'HTA bien contrôlée',                    payMethod:'insurance', insProvider:'NSIA',       insCoverage:65 },
+  ];
+
+  const volInvoiceTxs: object[] = [];
+
+  for (const c of volConsults) {
+    const apptDate = dateAt(c.days, c.h);
+    const appt = await Appointment.create({
+      patient:       patients[c.pi].patient._id,
+      doctor:        doctors[c.di].doctor._id,
+      department:    deptMap[c.deptCode],
+      date:          apptDate,
+      startTime:     `${String(c.h).padStart(2,'0')}:00`,
+      endTime:       `${String(c.h).padStart(2,'0')}:30`,
+      type:          c.type,
+      status:        'completed',
+      motif:         c.motif,
+      fee:           c.fee,
+      paymentStatus: 'paid',
+      paymentMethod: c.payMethod === 'insurance' ? 'cash' : c.payMethod === 'mobile_money' ? 'orange-money' : c.payMethod,
+    });
+    await MedicalRecord.create({
+      patient:        patients[c.pi].patient._id,
+      doctor:         doctors[c.di].doctor._id,
+      appointment:    appt._id,
+      date:           apptDate,
+      type:           c.type === 'teleconsultation' ? 'teleconsultation' : 'consultation',
+      vitals:         { bloodPressure: '125/80', heartRate: 78, temperature: 36.7 },
+      chiefComplaint: c.motif,
+      diagnosis:      c.diag,
+      treatment:      'Traitement adapté. Suivi programmé.',
+      notes:          'Consultation sans complication.',
+      prescriptions:  [],
+      followUpDate:   dateAt(c.days - 30),
+    });
+
+    const extraLines = c.extraLines ?? [];
+    const subtotal   = c.fee + extraLines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
+    const discount   = c.insProvider ? Math.round(subtotal * (c.insCoverage! / 100)) : 0;
+    const total      = subtotal - discount;
+
+    const invNum  = nextInv();
+    const invDate = apptDate;
+    const payMeth = c.payMethod === 'insurance' ? 'cash' : c.payMethod as any;
+
+    await Invoice.collection.insertOne({
+      invoiceNumber:     invNum,
+      patient:           patients[c.pi].patient._id,
+      dispensings:       [],
+      labRequests:       [],
+      imagingRequests:   [],
+      lines:             [
+        { description: `Consultation — ${c.motif}`, quantity: 1, unitPrice: c.fee, totalPrice: c.fee, type: 'consultation' },
+        ...extraLines.map(l => ({ ...l, totalPrice: l.quantity * l.unitPrice })),
+      ],
+      subtotal,
+      discount,
+      totalAmount:       total,
+      ...(c.insProvider && { insuranceProvider: c.insProvider, insuranceCoverage: c.insCoverage }),
+      status:            'paid',
+      paymentMethod:     payMeth,
+      paidAt:            invDate,
+      createdBy:         admin._id,
+      createdAt:         invDate,
+      updatedAt:         invDate,
+    });
+
+    volInvoiceTxs.push({
+      transactionNumber: nextTx(),
+      type:              'income',
+      category:          'Consultations médicales',
+      description:       `Consultation ${c.motif} — ${patients[c.pi].user.firstName} ${patients[c.pi].user.lastName}`,
+      amount:            total,
+      date:              invDate,
+      paymentMethod:     payMeth === 'mobile_money' ? 'orange_money' : (payMeth === 'card' ? 'card' : (payMeth === 'wave' ? 'wave' : 'cash')),
+      reference:         invNum,
+      status:            'validated',
+      patient:           patients[c.pi].patient._id,
+      doctor:            doctors[c.di].doctor._id,
+      department:        deptMap[c.deptCode],
+      createdBy:         admin._id,
+      createdAt:         invDate,
+      updatedAt:         invDate,
+    });
+  }
+
+  console.log(`📋 ${volConsults.length} consultations volumiques créées`);
+
+  // ── 12 demandes labo supplémentaires (complètes) ───────────────────────────
+
+  const volLabData = [
+    { pi:0, di:0, days:88, urgency:'routine', tests:[{code:'NFS',r:'13.8 g/dL — GB 7.2 G/L — Plaq 285 G/L',abn:false},{code:'LIPID',r:'CT 5.8 mmol/L — LDL 3.9 — HDL 1.1 — TG 2.1',abn:true,flag:'H',comment:'LDL élevé, renforcer statine'}] },
+    { pi:1, di:3, days:87, urgency:'routine', tests:[{code:'GLYC',r:'1.65 g/L',abn:true,flag:'H',comment:'Hyperglycémie persistante'},{code:'HBA1C',r:'8.8%',abn:true,flag:'H',comment:'Déséquilibre glycémique'}] },
+    { pi:5, di:0, days:84, urgency:'routine', tests:[{code:'NFS',r:'13.1 g/dL',abn:false},{code:'TPTCA',r:'TP 72% — TCA 1.08',abn:false}] },
+    { pi:0, di:0, days:66, urgency:'routine', tests:[{code:'CREAT',r:'72 µmol/L',abn:false},{code:'IONO',r:'Na 141 — K 4.2 — Cl 102',abn:false}] },
+    { pi:3, di:3, days:65, urgency:'routine', tests:[{code:'GLYC',r:'1.95 g/L',abn:true,flag:'H',comment:'Hyperglycémie élevée'},{code:'HBA1C',r:'8.2%',abn:true,flag:'H',comment:'Objectif non atteint'},{code:'NFS',r:'14.2 g/dL',abn:false}] },
+    { pi:1, di:3, days:63, urgency:'routine', tests:[{code:'GLYC',r:'1.42 g/L',abn:true,flag:'H',comment:'Hyperglycémie modérée — amélioration'},{code:'HBA1C',r:'7.8%',abn:true,flag:'H',comment:'Amélioration — objectif < 7%'}] },
+    { pi:5, di:0, days:59, urgency:'routine', tests:[{code:'NFS',r:'13.5 g/dL',abn:false},{code:'TRANS',r:'ASAT 28 U/L — ALAT 32 U/L',abn:false}] },
+    { pi:0, di:0, days:43, urgency:'routine', tests:[{code:'NFS',r:'12.9 g/dL',abn:false},{code:'CRP',r:'4.2 mg/L',abn:false}] },
+    { pi:6, di:2, days:34, urgency:'routine', tests:[{code:'NFS',r:'11.8 g/dL',abn:true,flag:'L',comment:'Anémie légère de grossesse — supplémentation fer'},{code:'GRPABO',r:'AB Rh+',abn:false}] },
+    { pi:4, di:1, days:29, urgency:'urgent',  tests:[{code:'NFS',r:'11.2 G/L leucocytes — GB 12.8 G/L',abn:true,flag:'H',comment:'Hyperleucocytose angine bactérienne'},{code:'CRP',r:'42 mg/L',abn:true,flag:'H',comment:'Syndrome inflammatoire marqué'}] },
+    { pi:1, di:3, days:16, urgency:'routine', tests:[{code:'GLYC',r:'1.28 g/L',abn:true,flag:'H',comment:'Amélioration glycémique notable'},{code:'HBA1C',r:'7.2%',abn:true,flag:'H',comment:'Proche objectif — à poursuivre'}] },
+    { pi:5, di:0, days:13, urgency:'routine', tests:[{code:'NFS',r:'14.1 g/dL — GB 7.8 G/L',abn:false},{code:'TPTCA',r:'TP 78% — TCA 1.01',abn:false},{code:'CREAT',r:'81 µmol/L',abn:false}] },
+  ];
+
+  const volLabInvTxs: object[] = [];
+  for (const lr of volLabData) {
+    const lrDate  = dateAt(lr.days, 8);
+    const lrNum   = nextLab();
+    const tests = lr.tests.map(t => ({
+      test:   testMap[t.code],
+      status: 'completed',
+      result: {
+        value:       t.r,
+        isAbnormal:  t.abn ?? false,
+        ...(t.flag    && { flag: t.flag }),
+        ...(t.comment && { comment: t.comment }),
+        enteredBy:   admin._id,
+        enteredAt:   new Date(lrDate.getTime() + 2 * 3600_000),
+      },
+    }));
+    await LabRequest.collection.insertOne({
+      requestNumber:     lrNum,
+      patient:           patients[lr.pi].patient._id,
+      doctor:            doctors[lr.di].doctor._id,
+      urgency:           lr.urgency,
+      status:            'completed',
+      clinicalInfo:      'Bilan de suivi.',
+      tests,
+      sampleCollectedAt: lrDate,
+      completedAt:       new Date(lrDate.getTime() + 3 * 3600_000),
+      requestedBy:       admin._id,
+      createdAt:         lrDate,
+      updatedAt:         lrDate,
+    });
+
+    const labTotal = lr.tests.length * 3500;
+    const labInvNum = nextInv();
+    await Invoice.collection.insertOne({
+      invoiceNumber:  labInvNum,
+      patient:        patients[lr.pi].patient._id,
+      dispensings: [], imagingRequests: [],
+      labRequests:    [],
+      lines:          lr.tests.map(t => ({ description: `Analyse : ${t.code}`, quantity: 1, unitPrice: 3500, totalPrice: 3500, type: 'lab' })),
+      subtotal:       labTotal,
+      discount:       0,
+      totalAmount:    labTotal,
+      status:         'paid',
+      paymentMethod:  'cash',
+      paidAt:         lrDate,
+      createdBy:      admin._id,
+      createdAt:      lrDate,
+      updatedAt:      lrDate,
+    });
+
+    volLabInvTxs.push({
+      transactionNumber: nextTx(),
+      type:              'income',
+      category:          'Laboratoire',
+      description:       `Analyses biologiques — ${lrNum}`,
+      amount:            labTotal,
+      date:              lrDate,
+      paymentMethod:     'cash',
+      reference:         labInvNum,
+      status:            'validated',
+      patient:           patients[lr.pi].patient._id,
+      createdBy:         admin._id,
+      createdAt:         lrDate,
+      updatedAt:         lrDate,
+    });
+  }
+
+  console.log(`🧫 ${volLabData.length} demandes labo volumiques créées`);
+
+  // ── Transactions comptables de volume (recettes + dépenses / 4 mois) ───────
+
+  const months = [
+    { label:'M-3', offset:85, revConsult:195000, revPharma:78000,  revLabo:42000,  revImg:85000  },
+    { label:'M-2', offset:55, revConsult:248000, revPharma:95000,  revLabo:58000,  revImg:110000 },
+    { label:'M-1', offset:25, revConsult:312000, revPharma:118000, revLabo:72000,  revImg:130000 },
+    { label:'M0',  offset: 5, revConsult:198000, revPharma:82000,  revLabo:48000,  revImg:95000  },
+  ];
+
+  const expenseTemplates = [
+    { category:'Ressources humaines', description:'Salaires personnel médical et administratif', amount:850000, method:'bank_transfer' as const },
+    { category:'Médicaments & consommables', description:'Approvisionnement pharmacie — Laborex Sénégal', amount:180000, method:'check' as const },
+    { category:'Loyer & charges', description:'Loyer local clinique — bailleur Immo Sénégal SA', amount:250000, method:'bank_transfer' as const },
+    { category:'Énergie & services', description:'Facture SENELEC + eau SONES', amount:45000, method:'cash' as const },
+    { category:'Maintenance équipements', description:'Contrat maintenance équipements médicaux', amount:35000, method:'bank_transfer' as const },
+    { category:'Fournitures médicales', description:'Consommables (seringues, gants, compresses, etc.)', amount:28000, method:'cash' as const },
+    { category:'Informatique & logiciels', description:'Abonnement logiciel + maintenance matériel informatique', amount:22000, method:'bank_transfer' as const },
+    { category:'Communication', description:'Téléphonie + internet fibre optique', amount:18000, method:'cash' as const },
+  ];
+
+  const allAccTxs: object[] = [...volInvoiceTxs, ...volLabInvTxs];
+
+  for (const m of months) {
+    const mDate = dateAt(m.offset, 16);
+
+    // Recettes globales (résumés mensuels complémentaires)
+    allAccTxs.push(
+      { transactionNumber: nextTx(), type:'income',  category:'Pharmacie',      description:`Ventes pharmacie — ${m.label}`,                amount:m.revPharma,  date:dateAt(m.offset-2,10), paymentMethod:'cash',          reference:`PHARMA-${m.label}`, status:'validated', createdBy:admin._id, createdAt:dateAt(m.offset-2,10), updatedAt:dateAt(m.offset-2,10) },
+      { transactionNumber: nextTx(), type:'income',  category:'Imagerie',       description:`Recettes imagerie médicale — ${m.label}`,       amount:m.revImg,    date:dateAt(m.offset-1,10), paymentMethod:'cash',          reference:`IMG-${m.label}`,   status:'validated', createdBy:admin._id, createdAt:dateAt(m.offset-1,10), updatedAt:dateAt(m.offset-1,10) },
+      { transactionNumber: nextTx(), type:'income',  category:'Assurances',     description:`Remboursements assurances reçus — ${m.label}`,  amount:Math.round(m.revConsult*0.35), date:mDate, paymentMethod:'bank_transfer', reference:`ASS-${m.label}`,   status:'validated', createdBy:admin._id, createdAt:mDate, updatedAt:mDate },
+    );
+
+    // Dépenses mensuelles
+    for (const exp of expenseTemplates) {
+      const expDate = dateAt(m.offset + Math.floor(Math.random() * 5), 9);
+      const variation = 1 + (Math.random() * 0.1 - 0.05); // ±5%
+      allAccTxs.push({
+        transactionNumber: nextTx(),
+        type:              'expense',
+        category:          exp.category,
+        description:       `${exp.description} — ${m.label}`,
+        amount:            Math.round(exp.amount * variation),
+        date:              expDate,
+        paymentMethod:     exp.method,
+        status:            'validated',
+        validatedBy:       admin._id,
+        validatedAt:       expDate,
+        createdBy:         admin._id,
+        createdAt:         expDate,
+        updatedAt:         expDate,
+      });
+    }
+  }
+
+  await AccountingTransaction.collection.insertMany(allAccTxs);
+  console.log(`💰 ${allAccTxs.length} transactions comptables insérées (recettes + dépenses sur 4 mois)`);
+
   // ── Messagerie : conversations de démo ───────────────────────────────────────
   // Récupérer l'adminUser (créé en step 2)
   const adminUser2 = await User.findOne({ email: 'admin@medicare.sn' });
@@ -2533,6 +3186,16 @@ async function seed() {
     await Conversation.findByIdAndUpdate(conv3._id, { lastMessage: (await Message.findOne({ conversation: conv3._id }).sort({ createdAt: -1 }))!._id });
   }
   console.log('💬 3 conversations de messagerie créées (2 directes + 1 groupe)');
+
+  // 25. Rapports archivés ─────────────────────────────────────────────────────
+  // Produits en dernier, sur les données qui précèdent : ce sont de vrais
+  // instantanés, identiques à ceux qu'aurait générés le planificateur mensuel.
+  const repFrom = new Date(Date.now() - 30 * 86400_000);
+  const repTo   = new Date();
+  for (const type of ['activite', 'recettes'] as const) {
+    await generateReport(type, { from: repFrom, to: repTo, filters: {} }, { scheduled: true });
+  }
+  console.log('📊 2 rapports mensuels archivés (activité, recettes)');
 
   // ── Résumé ──────────────────────────────────────────────────────────────────
   console.log('\n════════════════════════════════════════');

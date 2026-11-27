@@ -1,9 +1,11 @@
 import fs from 'fs';
+import { nextSequence, maxExistingSeq } from '../models/counter.model';
 import path from 'path';
 import { Request, Response, NextFunction } from 'express';
 import { ImagingExamType } from '../models/imaging-exam-type.model';
 import { ImagingRequest }  from '../models/imaging-request.model';
 import { Doctor }          from '../models/doctor.model';
+import { Patient }         from '../models/patient.model';
 import { AppError }        from '../middlewares/error.middleware';
 import { pushNotif, pushToRoles } from '../services/notification.service';
 import { IMAGING_DIR }     from '../middlewares/upload.middleware';
@@ -73,9 +75,9 @@ export const deleteExamType = async (req: Request, res: Response, next: NextFunc
 // ── Demandes ──────────────────────────────────────────────────────────────────
 
 async function nextRequestNumber(): Promise<string> {
-  const year  = new Date().getFullYear();
-  const count = await ImagingRequest.countDocuments();
-  return `IMG-${year}-${String(count + 1).padStart(4, '0')}`;
+  const year   = new Date().getFullYear();
+  const prefix = `IMG-${year}-`;
+  return nextSequence('imaging:' + year, prefix, 4, () => maxExistingSeq(ImagingRequest, 'requestNumber', prefix));
 }
 
 // GET /imaging/requests
@@ -185,8 +187,9 @@ export const updateStatus = async (req: Request, res: Response, next: NextFuncti
     if (!request) throw new AppError('Demande introuvable.', 404);
 
     if (status === 'completed') {
+      // requestedBy est peuplé (REQUEST_POPULATE) : prendre son _id, pas l'objet
       await pushNotif(
-        request.requestedBy.toString(),
+        ((request.requestedBy as any)?._id ?? request.requestedBy).toString(),
         'imaging_done',
         'Imagerie terminée',
         `La demande ${request.requestNumber} est prête.`,
@@ -283,7 +286,7 @@ export const saveReport = async (req: Request, res: Response, next: NextFunction
       request.status      = 'completed';
       request.completedAt = new Date();
       await pushNotif(
-        request.requestedBy.toString(),
+        ((request.requestedBy as any)?._id ?? request.requestedBy).toString(),
         'imaging_report',
         'Compte-rendu disponible',
         `Le compte-rendu de la demande ${request.requestNumber} est disponible.`,
@@ -315,6 +318,12 @@ export const cancelRequest = async (req: Request, res: Response, next: NextFunct
 
 export const getPatientHistory = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
+    // Un patient ne consulte que son propre historique
+    if (req.user!.role === 'patient') {
+      const pat = await Patient.findOne({ user: req.user!.id }).select('_id');
+      if (!pat || (pat._id as any).toString() !== req.params.patientId)
+        throw new AppError('Accès refusé.', 403);
+    }
     const requests = await ImagingRequest.find({ patient: req.params.patientId })
       .populate(REQUEST_POPULATE as never)
       .sort({ createdAt: -1 });

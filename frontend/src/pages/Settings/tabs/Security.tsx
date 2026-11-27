@@ -109,7 +109,7 @@ function Personal2FA() {
             </Button>
           )}
           {enabled && (
-            <Button variant="danger-soft" size="sm" icon="x" onClick={() => setStep('verify-disable')}>
+            <Button variant="danger" size="sm" icon="x" onClick={() => setStep('verify-disable')}>
               Désactiver la 2FA
             </Button>
           )}
@@ -266,7 +266,7 @@ export default function TabSecurity() {
                   <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--neutral-800)' }}>{r.label}</div>
                   <div style={{ fontSize: 12, color: 'var(--neutral-500)' }}>{r.desc}</div>
                 </div>
-                <Toggle checked={(form as Record<string, boolean>)[r.key]} onChange={v => setForm(f => ({ ...f, [r.key]: v }))}/>
+                <Toggle checked={(form as unknown as Record<string, boolean>)[r.key]} onChange={v => setForm(f => ({ ...f, [r.key]: v }))}/>
               </div>
             ))}
           </div>

@@ -5,6 +5,7 @@ import Icon from '../components/ui/Icon';
 import Topbar from '../components/layout/Topbar';
 import ConsultationModal from './ConsultationModal';
 import { useAuth } from '../context/AuthContext';
+import { useCurrencySymbol, useDateFormatter } from '../context/SettingsContext';
 import { getWeekDates, weekLabel } from '../utils/date';
 import { calcAge } from '../services/dashboard';
 import { adminGetAllPatients } from '../services/patients';
@@ -157,6 +158,7 @@ const PatientDPE: React.FC<{
   onStatusChange: (updated: AgendaAppointment) => void;
   onStartConsult: (appt: AgendaAppointment) => void;
 }> = ({ appt, onStatusChange, onStartConsult }) => {
+  const { fmtDate } = useDateFormatter();
   const [tab,           setTab]           = useState('overview');
   const [history,       setHistory]       = useState<AgendaAppointment[]>([]);
   const [loadingH,      setLoadingH]      = useState(false);
@@ -348,7 +350,7 @@ const PatientDPE: React.FC<{
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.motif}</div>
                           <div style={{ fontSize: 11, color: 'var(--neutral-500)', marginTop: 1 }}>
-                            Dr. {c.doctor.user.lastName} · {new Date(c.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}
+                            Dr. {c.doctor.user.lastName} · {fmtDate(c.date)}
                           </div>
                         </div>
                         <Badge tone="neutral" size="xs">{c.doctor.specialty}</Badge>
@@ -389,6 +391,7 @@ const NewAppointmentModal: React.FC<{
   departments: AgendaDepartment[];
   defaultDate: string;
 }> = ({ onClose, onCreated, doctors, departments, defaultDate }) => {
+  const cur = useCurrencySymbol();
   const [patientSearch,   setPatientSearch]   = useState('');
   const [patientResults,  setPatientResults]  = useState<PatientHit[]>([]);
   const [selectedPatient, setSelectedPatient] = useState<PatientHit | null>(null);
@@ -414,7 +417,7 @@ const NewAppointmentModal: React.FC<{
     const t = setTimeout(() => {
       setSearching(true);
       adminGetAllPatients({ search: patientSearch, limit: 6 })
-        .then(r => setPatientResults(r.patients.map((p: PatientHit & { [k: string]: unknown }) => ({
+        .then(r => setPatientResults(r.patients.map((p: any) => ({
           _id: p._id, patientId: p.patientId, user: p.user,
         }))))
         .catch(() => setPatientResults([]))
@@ -593,7 +596,7 @@ const NewAppointmentModal: React.FC<{
               </select>
             </div>
             <div>
-              <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 6 }}>Tarif (FCFA)</label>
+              <label style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 6 }}>Tarif ({cur})</label>
               <input type="number" min={0} value={form.fee} onChange={e => setF('fee', Number(e.target.value))}
                 style={{ ...inputStyle, fontFamily: 'var(--font-mono)' }}
               />

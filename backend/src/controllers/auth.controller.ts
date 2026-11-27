@@ -11,19 +11,28 @@ import { AppError } from '../middlewares/error.middleware';
 import { sendPasswordChangedEmail } from '../services/email.service';
 import { sendPasswordResetEmail } from '../services/email.service';
 import { audit } from '../services/audit.service';
+import { getSecurityPolicy, getSessionExpiry, assertPasswordPolicy } from '../services/security-policy.service';
 
 // ── Cookies ───────────────────────────────────────────────────────────────────
 
 const COOKIE_NAME    = 'mc_jwt';
+// Cookies "Secure" : forcés via COOKIE_SECURE=true|false, sinon actifs en production
+const COOKIE_SECURE  = process.env.COOKIE_SECURE
+  ? process.env.COOKIE_SECURE === 'true'
+  : process.env.NODE_ENV === 'production';
 const COOKIE_2FA     = 'mc_2fa_pending';
-const COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
-function setCookie(res: Response, token: string): void {
+/**
+ * Pose le cookie de session. Sa durée de vie suit le réglage
+ * Paramètres → Sécurité → Durée de session, comme le jeton qu'il transporte.
+ */
+async function setCookie(res: Response, token: string): Promise<void> {
+  const { sessionDuration } = await getSecurityPolicy();
   res.cookie(COOKIE_NAME, token, {
     httpOnly: true,
-    secure:   process.env.NODE_ENV === 'production',
+    secure:   COOKIE_SECURE,
     sameSite: 'lax',
-    maxAge:   COOKIE_MAX_AGE,
+    maxAge:   sessionDuration * 60_000,
     path:     '/',
   });
 }
@@ -34,10 +43,10 @@ function clearCookie(res: Response): void {
 
 // ── Tokens JWT ────────────────────────────────────────────────────────────────
 
-function signToken(id: string, role: string): string {
-  return jwt.sign({ id, role }, process.env.JWT_SECRET!, {
-    expiresIn: '7d',
-  } as jwt.SignOptions);
+async function signToken(id: string, role: string): Promise<string> {
+  // Durée issue de Paramètres → Sécurité (et non plus 7 jours en dur)
+  const expiresIn = await getSessionExpiry();
+  return jwt.sign({ id, role }, process.env.JWT_SECRET!, { expiresIn } as jwt.SignOptions);
 }
 
 function signTempToken(id: string): string {
@@ -54,9 +63,20 @@ export const register = async (req: Request, res: Response, next: NextFunction):
     if (await User.findOne({ email })) throw new AppError('Cet email est déjà utilisé.', 409);
 
     const user = await User.create({ email, password, firstName, lastName, phone, role });
-    if (role === 'patient') await Patient.create({ user: user._id, dateOfBirth, gender });
 
-    setCookie(res, signToken(user.id, user.role));
+    if (role === 'patient') {
+      try {
+        await Patient.create({ user: user._id, dateOfBirth, gender });
+      } catch (err) {
+        // Le dossier patient n'a pas pu être créé : retirer le compte plutôt
+        // que de laisser un utilisateur sans dossier, impossible à réinscrire
+        // (l'adresse e-mail resterait prise).
+        await user.deleteOne();
+        throw err;
+      }
+    }
+
+    await setCookie(res, await signToken(user.id, user.role));
     res.status(201).json({ user });
   } catch (err) { next(err); }
 };
@@ -66,16 +86,38 @@ export const register = async (req: Request, res: Response, next: NextFunction):
 export const login = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { email, password } = req.body;
-    const user = await User.findOne({ email }).select('+password +twoFactorSecret +twoFactorEnabled');
+    const user = await User.findOne({ email })
+      .select('+password +twoFactorSecret +twoFactorEnabled +failedLoginAttempts +lockedUntil');
+
+    const policy = await getSecurityPolicy();
+
+    // Compte verrouillé après trop d'échecs (Paramètres → Sécurité)
+    if (user?.lockedUntil && user.lockedUntil > new Date()) {
+      const minutes = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60_000);
+      await audit({ req, action: 'LOGIN_FAILED', resource: 'Auth', userEmail: email, success: false,
+        details: 'Compte temporairement verrouillé' });
+      throw new AppError(`Compte verrouillé après trop de tentatives. Réessayez dans ${minutes} minute(s).`, 423);
+    }
 
     if (!user || !(await user.comparePassword(password))) {
+      // Comptabiliser l'échec et verrouiller au seuil configuré
+      if (user) {
+        user.failedLoginAttempts = (user.failedLoginAttempts ?? 0) + 1;
+        if (user.failedLoginAttempts >= policy.maxLoginAttempts) {
+          user.lockedUntil         = new Date(Date.now() + policy.lockoutDuration * 60_000);
+          user.failedLoginAttempts = 0;
+        }
+        await user.save({ validateBeforeSave: false });
+      }
       await audit({ req, action: 'LOGIN_FAILED', resource: 'Auth', userEmail: email, success: false,
         details: 'Email ou mot de passe incorrect' });
       throw new AppError('Email ou mot de passe incorrect.', 401);
     }
     if (!user.isActive) throw new AppError('Compte désactivé. Contactez l\'administration.', 403);
 
-    user.lastLogin = new Date();
+    user.lastLogin           = new Date();
+    user.failedLoginAttempts = 0;
+    user.lockedUntil         = undefined;
     await user.save({ validateBeforeSave: false });
 
     // Si 2FA activé → token temporaire, pas de cookie final
@@ -83,7 +125,7 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       const tempToken = signTempToken(user.id);
       res.cookie(COOKIE_2FA, tempToken, {
         httpOnly: true,
-        secure:   process.env.NODE_ENV === 'production',
+        secure:   COOKIE_SECURE,
         sameSite: 'lax',
         maxAge:   5 * 60 * 1000,
         path:     '/',
@@ -92,7 +134,7 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       return;
     }
 
-    setCookie(res, signToken(user.id, user.role));
+    await setCookie(res, await signToken(user.id, user.role));
     await audit({ req, action: 'LOGIN', resource: 'Auth', userId: user.id, userEmail: user.email, role: user.role });
     await user.populate('roleRef', 'name code color isSystem permissions');
     res.json({ user });
@@ -124,8 +166,8 @@ export const getMe = async (req: Request, res: Response, next: NextFunction): Pr
 export const changePassword = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { currentPassword, newPassword } = req.body;
-    if (!newPassword || newPassword.length < 8)
-      throw new AppError('Le nouveau mot de passe doit comporter au moins 8 caractères.', 400);
+    // Politique configurée dans Paramètres → Sécurité
+    await assertPasswordPolicy(newPassword);
 
     const user = await User.findById(req.user!.id).select('+password');
     if (!user) throw new AppError('Utilisateur introuvable.', 404);
@@ -141,7 +183,7 @@ export const changePassword = async (req: Request, res: Response, next: NextFunc
     await user.save();
 
     // Renouvelle le cookie avec un nouveau token
-    setCookie(res, signToken(user.id, user.role));
+    await setCookie(res, await signToken(user.id, user.role));
 
     const settings   = await Settings.findOne();
     const clinicName = settings?.structureName ?? 'MediCare 360';
@@ -246,8 +288,8 @@ export const forgotPassword = async (req: Request, res: Response, next: NextFunc
 export const resetPassword = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { token, newPassword } = req.body;
-    if (!token || !newPassword || newPassword.length < 8)
-      throw new AppError('Token et nouveau mot de passe (min 8 caractères) requis.', 400);
+    if (!token) throw new AppError('Token de réinitialisation requis.', 400);
+    await assertPasswordPolicy(newPassword);
 
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     const record    = await PasswordResetToken.findOne({ tokenHash, usedAt: { $exists: false } });
@@ -265,7 +307,7 @@ export const resetPassword = async (req: Request, res: Response, next: NextFunct
     record.usedAt = new Date();
     await record.save();
 
-    setCookie(res, signToken(user.id, user.role));
+    await setCookie(res, await signToken(user.id, user.role));
     await audit({ req, action: 'PASSWORD_RESET', resource: 'Auth', userId: user.id, userEmail: user.email });
     res.json({ user, message: 'Mot de passe réinitialisé avec succès.' });
   } catch (err) { next(err); }
@@ -371,7 +413,7 @@ export const verify2FA = async (req: Request, res: Response, next: NextFunction)
     }
 
     res.clearCookie(COOKIE_2FA, { path: '/' });
-    setCookie(res, signToken(user.id, user.role));
+    await setCookie(res, await signToken(user.id, user.role));
 
     const populated = await User.findById(user._id).populate('roleRef', 'name code color isSystem permissions');
     await audit({ req, action: 'LOGIN', resource: 'Auth', userId: user.id, userEmail: user.email, role: user.role });

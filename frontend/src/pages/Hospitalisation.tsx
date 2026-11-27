@@ -8,12 +8,13 @@ import {
 } from '../services/hospitalisation';
 import {
   getRooms, getAvailableRooms, createRoom, updateRoom, deleteRoom,
-  Room, RoomStats, RoomType, RoomStatus, CreateRoomPayload,
+  Room, RoomStats, RoomType, RoomStatus,
 } from '../services/rooms';
 import { adminGetAllDoctors } from '../services/staff';
 import { adminGetAllPatients } from '../services/patients';
 import { usePermissions } from '../hooks/usePermissions';
-import { confirmDelete, confirmAction } from '../lib/confirm';
+import { confirmDelete } from '../lib/confirm';
+import { useDateFormatter } from '../context/SettingsContext';
 
 // ── Constantes ────────────────────────────────────────────────────────────────
 
@@ -53,12 +54,6 @@ const BED_STATUS_COLOR: Record<string, string> = {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function fmtDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
-}
-function fmtDateTime(iso: string): string {
-  return new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
-}
 function stayDuration(from: string, to?: string): string {
   const ms = (to ? new Date(to) : new Date()).getTime() - new Date(from).getTime();
   const d  = Math.floor(ms / 86_400_000);
@@ -393,7 +388,8 @@ const NewAdmissionModal: React.FC<{
 const UpdateModal: React.FC<{
   admission: Admission; doctors: DoctorOption[]; departments: DeptOption[];
   onClose: () => void; onSaved: (a: Admission) => void;
-}> = ({ admission, doctors, departments, onClose, onSaved }) => {
+}> = ({ admission, doctors, onClose, onSaved }) => {
+  const { fmtDateTime } = useDateFormatter();
   const [vitals,  setVitals]  = useState<AdmissionVitals>(admission.vitals ?? {});
   const [notes,   setNotes]   = useState(admission.notes ?? '');
   const [doctorId,setDoctorId]= useState((admission.doctor as any)?._id ?? '');
@@ -557,6 +553,7 @@ const RoomModal: React.FC<{
   const [type,      setType]      = useState<RoomType>(room?.type ?? 'standard');
   const [status,    setStatus]    = useState<RoomStatus>(room?.status ?? 'available');
   const [totalBeds, setTotalBeds] = useState(room?.beds?.length ?? 1);
+  const [dailyRate, setDailyRate] = useState(String(room?.dailyRate ?? ''));
   const [notes,     setNotes]     = useState(room?.notes ?? '');
   const [saving,    setSaving]    = useState(false);
   const [error,     setError]     = useState('');
@@ -583,13 +580,15 @@ const RoomModal: React.FC<{
       if (isEdit) {
         const { room: updated } = await updateRoom(room!._id, {
           number: num, floor: floor.trim() || undefined, type, status, totalBeds,
+          dailyRate: Number(dailyRate) || 0,
           notes: notes.trim() || undefined,
         });
         onSaved(updated);
       } else {
         const { room: created } = await createRoom({
           number: num, department: deptId, floor: floor.trim() || undefined,
-          type, totalBeds, notes: notes.trim() || undefined,
+          type, totalBeds, dailyRate: Number(dailyRate) || 0,
+          notes: notes.trim() || undefined,
         });
         onSaved(created);
       }
@@ -652,6 +651,16 @@ const RoomModal: React.FC<{
             {isEdit && totalBeds <= minBeds && minBeds > 1 && (
               <span style={{ fontSize: 11, color: '#DC2626', marginLeft: 4 }}>Min. atteint ({minBeds} lit{minBeds > 1 ? 's' : ''} occupé/réservé)</span>
             )}
+          </div>
+        </Field>
+
+        {/* Tarif du séjour — utilisé pour facturer l'hospitalisation */}
+        <Field label="Tarif journalier">
+          <input style={inp} type="number" min={0} value={dailyRate}
+            onChange={e => setDailyRate(e.target.value)} placeholder="Ex : 15000" />
+          <div style={{ fontSize: 11, color: 'var(--neutral-400)', marginTop: 4 }}>
+            Prix d'une nuit dans cette chambre. Laisser vide ou à 0 si le séjour n'est pas facturé :
+            la chambre n'apparaîtra alors pas dans la facturation.
           </div>
         </Field>
 
@@ -762,7 +771,7 @@ const RoomsView: React.FC<{ departments: DeptOption[]; isAdmin: boolean }> = ({ 
           { label: 'Occupés',     value: stats.occupiedBeds,  color: '#DC2626' },
           { label: 'Réservés',    value: stats.reservedBeds,  color: '#7C3AED' },
         ].map(s => (
-          <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 6, paddingRight: 12, borderRight: '1px solid var(--neutral-200)', lastChild: { borderRight: 'none' } }}>
+          <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 6, paddingRight: 12, borderRight: '1px solid var(--neutral-200)' }}>
             <span style={{ fontSize: 16, fontWeight: 800, color: s.color }}>{s.value}</span>
             <span style={{ fontSize: 11, color: s.color, fontWeight: 600 }}>{s.label}</span>
           </div>
@@ -924,6 +933,7 @@ type PageView  = 'admissions' | 'rooms';
 const Hospitalisation: React.FC = () => {
   const { isAdmin } = usePermissions();
   const navigate    = useNavigate();
+  const { fmtDate } = useDateFormatter();
 
   const [view,        setView]        = useState<PageView>('admissions');
   const [admissions,  setAdmissions]  = useState<Admission[]>([]);

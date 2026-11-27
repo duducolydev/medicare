@@ -68,8 +68,12 @@ export const createLeaveRequest = (data: { type: LeaveType; startDate: string; e
 export const updateLeaveRequest = (id: string, data: Partial<{ type: LeaveType; startDate: string; endDate: string; reason: string; status: 'annule' }>) =>
   api.patch(`/leaves/${id}`, data).then(r => r.data as { request: LeaveRequest });
 
+/** Garde planifiée pendant un congé approuvé, à réaffecter. */
+export interface ShiftConflict { date: string; type: string; startTime: string; endTime: string }
+
 export const updateLeaveStatus = (id: string, status: 'approuve' | 'refuse', reviewNote?: string) =>
-  api.patch(`/leaves/${id}/status`, { status, reviewNote }).then(r => r.data as { request: LeaveRequest });
+  api.patch(`/leaves/${id}/status`, { status, reviewNote })
+    .then(r => r.data as { request: LeaveRequest; shiftConflicts?: ShiftConflict[] });
 
 export const deleteLeaveRequest = (id: string) =>
   api.delete(`/leaves/${id}`).then(r => r.data);

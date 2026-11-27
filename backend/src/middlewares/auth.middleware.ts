@@ -14,6 +14,9 @@ declare global {
 const COOKIE_NAME = 'mc_jwt';
 
 export const authenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  // Déjà authentifié en amont (ex. guardModule) : pas de seconde vérification
+  if (req.user) { next(); return; }
+
   // Cookie en priorité, puis Bearer token (rétrocompatibilité API externe)
   const token = req.cookies?.[COOKIE_NAME]
     ?? req.headers.authorization?.split(' ')[1];

@@ -1,9 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
 import PDFDocument               from 'pdfkit';
 import { Invoice }               from '../models/invoice.model';
+import { nextSequence, maxExistingSeq } from '../models/counter.model';
 import { MedicalRecord }         from '../models/medical-record.model';
 import { LabRequest }            from '../models/lab-request.model';
 import { Dispensing }            from '../models/dispensing.model';
+import { Admission }             from '../models/admission.model';
+import { BlocIntervention }      from '../models/bloc.model';
+import { ImagingRequest }        from '../models/imaging-request.model';
+import { Delivery }              from '../models/delivery.model';
 import { Patient }               from '../models/patient.model';
 import { Doctor }                from '../models/doctor.model';
 import { User }                  from '../models/user.model';
@@ -11,6 +16,10 @@ import { Settings }              from '../models/settings.model';
 import { AppError }              from '../middlewares/error.middleware';
 import type { IInvoiceLine, InvoiceLineType } from '../models/invoice.model';
 import { sendInvoiceEmail } from '../services/email.service';
+import { reverseInvoicePayment } from '../services/accounting.service';
+import { registerPayment, paidAmountFor } from '../services/payment.service';
+import { Insurer }        from '../models/insurer.model';
+import { computeCoverage } from '../services/insurance.service';
 
 // ── Populate ──────────────────────────────────────────────────────────────────
 
@@ -22,17 +31,46 @@ const INVOICE_POPULATE = [
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 async function nextInvoiceNumber(): Promise<string> {
-  const year  = new Date().getFullYear();
-  const count = await Invoice.countDocuments();
-  return `FAC-${year}-${String(count + 1).padStart(4, '0')}`;
+  const year   = new Date().getFullYear();
+  const prefix = `FAC-${year}-`;
+  // Compteur atomique : deux facturations simultanées ne peuvent pas obtenir le même numéro
+  return nextSequence('invoice:' + year, prefix, 4, () => maxExistingSeq(Invoice, 'invoiceNumber', prefix));
 }
 
-async function buildLines(
-  consultationId?: string,
-  labRequestIds:   string[] = [],
-  dispensingIds:   string[] = [],
-  extraLines:      Partial<IInvoiceLine>[] = [],
-): Promise<IInvoiceLine[]> {
+/**
+ * Nombre de nuits facturables d'un séjour : les minuits franchis entre
+ * l'admission et la sortie (entré lundi 10h, sorti jeudi 10h = 3 nuits),
+ * avec un minimum de 1 pour une hospitalisation de moins de 24 h.
+ * Compter en heures arrondies au supérieur facturerait une nuit de trop.
+ */
+function nightsBetween(from: Date, to: Date): number {
+  const a = new Date(from); a.setHours(0, 0, 0, 0);
+  const b = new Date(to);   b.setHours(0, 0, 0, 0);
+  return Math.max(1, Math.round((b.getTime() - a.getTime()) / 86_400_000));
+}
+
+const DELIVERY_LABEL: Record<string, string> = {
+  vaginal: 'voie basse', cesarean: 'césarienne', forceps: 'forceps', vacuum: 'ventouse',
+};
+
+interface BuildLinesInput {
+  consultationId?:   string;
+  labRequestIds?:    string[];
+  dispensingIds?:    string[];
+  admissionIds?:     string[];
+  interventionIds?:  string[];
+  imagingRequestIds?: string[];
+  deliveryIds?:      string[];
+  extraLines?:       Partial<IInvoiceLine>[];
+}
+
+async function buildLines(input: BuildLinesInput): Promise<IInvoiceLine[]> {
+  const {
+    consultationId,
+    labRequestIds = [], dispensingIds = [],
+    admissionIds = [], interventionIds = [], imagingRequestIds = [], deliveryIds = [],
+    extraLines = [],
+  } = input;
   const lines: IInvoiceLine[] = [];
 
   if (consultationId) {
@@ -83,6 +121,71 @@ async function buildLines(
           reference:  (disp._id as any).toString(),
         });
       }
+    }
+  }
+
+  // ── Hospitalisation : nuits × tarif journalier de la chambre ────────────────
+  if (admissionIds.length > 0) {
+    const admissions = await Admission.find({ _id: { $in: admissionIds } })
+      .populate({ path: 'roomRef', select: 'number type dailyRate' });
+    for (const adm of admissions) {
+      const room = adm.roomRef as any;
+      const rate = room?.dailyRate ?? 0;
+      if (!room || rate <= 0) continue;   // chambre sans tarif : non facturable
+      const end    = adm.dischargeDate ? new Date(adm.dischargeDate) : new Date();
+      const nights = nightsBetween(new Date(adm.admissionDate), end);
+      lines.push({
+        description: `Hospitalisation — Chambre ${room.number} (${nights} nuit${nights > 1 ? 's' : ''})`,
+        quantity: nights, unitPrice: rate, totalPrice: nights * rate,
+        type: 'hospitalisation' as InvoiceLineType,
+        reference: (adm._id as any).toString(),
+      });
+    }
+  }
+
+  // ── Bloc opératoire : honoraires de l'acte ──────────────────────────────────
+  if (interventionIds.length > 0) {
+    const interventions = await BlocIntervention.find({ _id: { $in: interventionIds } });
+    for (const iv of interventions) {
+      if (!iv.fee || iv.fee <= 0) continue;
+      lines.push({
+        description: `Intervention — ${iv.interventionType} (${iv.interventionNumber})`,
+        quantity: 1, unitPrice: iv.fee, totalPrice: iv.fee,
+        type: 'bloc' as InvoiceLineType,
+        reference: (iv._id as any).toString(),
+      });
+    }
+  }
+
+  // ── Imagerie : une ligne par examen, au tarif du type d'examen ──────────────
+  if (imagingRequestIds.length > 0) {
+    const requests = await ImagingRequest.find({ _id: { $in: imagingRequestIds } })
+      .populate({ path: 'exams.examType', select: 'name code price' });
+    for (const req of requests) {
+      for (const exam of req.exams as any[]) {
+        const t = exam.examType;
+        if (!t?.name || !t.price) continue;
+        lines.push({
+          description: `Imagerie : ${t.name}${t.code ? ` (${t.code})` : ''}`,
+          quantity: 1, unitPrice: t.price, totalPrice: t.price,
+          type: 'imagerie' as InvoiceLineType,
+          reference: (req._id as any).toString(),
+        });
+      }
+    }
+  }
+
+  // ── Maternité : honoraires de l'accouchement ────────────────────────────────
+  if (deliveryIds.length > 0) {
+    const deliveries = await Delivery.find({ _id: { $in: deliveryIds } });
+    for (const d of deliveries) {
+      if (!d.fee || d.fee <= 0) continue;
+      lines.push({
+        description: `Accouchement — ${DELIVERY_LABEL[d.deliveryType] ?? d.deliveryType} (${d.deliveryNumber})`,
+        quantity: 1, unitPrice: d.fee, totalPrice: d.fee,
+        type: 'maternite' as InvoiceLineType,
+        reference: (d._id as any).toString(),
+      });
     }
   }
 
@@ -154,7 +257,7 @@ export const getInvoiceStats = async (_req: Request, res: Response, next: NextFu
     ]);
     const m = Object.fromEntries(counts.map((c: any) => [c._id, c.count]));
     res.json({
-      draft: m['draft'] ?? 0, sent: m['sent'] ?? 0,
+      draft: m['draft'] ?? 0, sent: m['sent'] ?? 0, partial: m['partial'] ?? 0,
       paid:  m['paid']  ?? 0, cancelled: m['cancelled'] ?? 0,
       paidThisMonth: paidMonth[0]?.total ?? 0,
     });
@@ -173,17 +276,48 @@ export const getInvoiceById = async (req: Request, res: Response, next: NextFunc
 // POST /billing/invoices
 export const createInvoice = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { patientId, consultationId, labRequestIds = [], dispensingIds = [], extraLines = [], discount = 0, notes, insuranceProvider, insuranceCoverage } = req.body;
+    const { patientId, consultationId, labRequestIds = [], dispensingIds = [],
+            admissionIds = [], interventionIds = [], imagingRequestIds = [], deliveryIds = [],
+            extraLines = [], discount = 0, notes, insuranceProvider, insuranceCoverage,
+            insurerId } = req.body;
     if (!patientId) throw new AppError('Le patient est requis.', 400);
 
     const patient = await Patient.findById(patientId);
     if (!patient) throw new AppError('Patient introuvable.', 404);
 
-    const lines          = await buildLines(consultationId, labRequestIds, dispensingIds, extraLines);
-    const subtotal       = lines.reduce((s, l) => s + l.totalPrice, 0);
-    const effectiveDiscount = insuranceCoverage
-      ? Math.round(subtotal * Number(insuranceCoverage) / 100)
-      : Number(discount);
+    const lines = await buildLines({
+      consultationId, labRequestIds, dispensingIds,
+      admissionIds, interventionIds, imagingRequestIds, deliveryIds, extraLines,
+    });
+    const subtotal = lines.reduce((s, l) => s + l.totalPrice, 0);
+
+    // Prise en charge : les règles de l'organisme (taux par acte, plafonds)
+    // priment sur le taux global du contrat, qui ne sert plus que de repli.
+    const patientInsurer = (patient as any).insurance?.insurer;
+    const insurer = insurerId
+      ? await Insurer.findById(insurerId)
+      : (insuranceCoverage && patientInsurer ? await Insurer.findById(patientInsurer) : null);
+
+    let effectiveDiscount: number;
+    let coverageRate: number | undefined;
+    let insurerAmount: number | undefined;
+    let providerName: string | undefined;
+
+    if (insurer) {
+      const cov = computeCoverage(insurer, lines, (patient as any).insurance?.coverage);
+      effectiveDiscount = cov.insurerAmount;
+      insurerAmount     = cov.insurerAmount;
+      coverageRate      = cov.effectiveRate;
+      providerName      = insurer.name;
+    } else if (insuranceCoverage) {
+      effectiveDiscount = Math.round(subtotal * Number(insuranceCoverage) / 100);
+      insurerAmount     = effectiveDiscount;
+      coverageRate      = Number(insuranceCoverage);
+      providerName      = insuranceProvider?.trim() || undefined;
+    } else {
+      effectiveDiscount = Number(discount);
+    }
+
     const totalAmount    = Math.max(0, subtotal - effectiveDiscount);
     const invoiceNumber  = await nextInvoiceNumber();
 
@@ -192,10 +326,18 @@ export const createInvoice = async (req: Request, res: Response, next: NextFunct
       consultation: consultationId || undefined,
       labRequests:  labRequestIds,
       dispensings:  dispensingIds,
+      admissions:      admissionIds,
+      interventions:   interventionIds,
+      imagingRequests: imagingRequestIds,
+      deliveries:      deliveryIds,
       lines, subtotal, discount: effectiveDiscount, totalAmount,
-      notes:             notes?.trim()              || undefined,
-      insuranceProvider: insuranceProvider?.trim()  || undefined,
-      insuranceCoverage: insuranceCoverage ? Number(insuranceCoverage) : undefined,
+      notes:             notes?.trim() || undefined,
+      insuranceProvider: providerName,
+      insuranceCoverage: coverageRate,
+      insurer:           insurer?._id,
+      insurerAmount,
+      // La part assureur reste à réclamer jusqu'à son inscription sur un bordereau
+      insuranceStatus:   insurerAmount && insurerAmount > 0 ? 'pending' : undefined,
       createdBy: req.user!.id,
     });
 
@@ -229,13 +371,32 @@ export const updateInvoice = async (req: Request, res: Response, next: NextFunct
     if (clearInsurance) {
       (inv as any).insuranceProvider = undefined;
       (inv as any).insuranceCoverage = undefined;
+      inv.insurer         = undefined;
+      inv.insurerAmount   = undefined;
+      inv.insuranceStatus = undefined;
       inv.discount    = discount !== undefined ? Number(discount) : 0;
-    } else if (insuranceCoverage !== undefined) {
-      (inv as any).insuranceProvider = insuranceProvider?.trim() || undefined;
-      (inv as any).insuranceCoverage = Number(insuranceCoverage);
-      inv.discount = Math.round(inv.subtotal * Number(insuranceCoverage) / 100);
     } else {
-      inv.discount = discount !== undefined ? Number(discount) : inv.discount;
+      const insurerId = req.body.insurerId ?? inv.insurer;
+      const insurer   = insurerId ? await Insurer.findById(insurerId) : null;
+
+      if (insurer) {
+        const pat = await Patient.findById(inv.patient).select('insurance');
+        const cov = computeCoverage(insurer, inv.lines, (pat as any)?.insurance?.coverage);
+        (inv as any).insuranceProvider = insurer.name;
+        (inv as any).insuranceCoverage = cov.effectiveRate;
+        inv.insurer         = insurer._id as any;
+        inv.insurerAmount   = cov.insurerAmount;
+        inv.insuranceStatus = cov.insurerAmount > 0 ? 'pending' : undefined;
+        inv.discount        = cov.insurerAmount;
+      } else if (insuranceCoverage !== undefined) {
+        (inv as any).insuranceProvider = insuranceProvider?.trim() || undefined;
+        (inv as any).insuranceCoverage = Number(insuranceCoverage);
+        inv.discount        = Math.round(inv.subtotal * Number(insuranceCoverage) / 100);
+        inv.insurerAmount   = inv.discount;
+        inv.insuranceStatus = inv.discount > 0 ? 'pending' : undefined;
+      } else {
+        inv.discount = discount !== undefined ? Number(discount) : inv.discount;
+      }
     }
 
     inv.totalAmount = Math.max(0, inv.subtotal - inv.discount);
@@ -282,16 +443,35 @@ export const sendInvoice = async (req: Request, res: Response, next: NextFunctio
 };
 
 // POST /billing/invoices/:id/pay
+/**
+ * Solde la facture en une fois.
+ *
+ * Le règlement passe par la Caisse : un reçu numéroté est émis, la session de
+ * caisse du guichetier est créditée pour les espèces et l'écriture comptable
+ * est générée depuis le reçu. Pour un règlement partiel ou en plusieurs
+ * moyens, utiliser directement POST /payments.
+ */
 export const markAsPaid = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { paymentMethod } = req.body;
+    const { paymentMethod, reference, payerName } = req.body;
     if (!paymentMethod) throw new AppError('Le mode de paiement est requis.', 400);
     const inv = await Invoice.findById(req.params.id);
     if (!inv) throw new AppError('Facture introuvable.', 404);
     if (inv.status === 'paid')      throw new AppError('Cette facture est déjà payée.', 400);
     if (inv.status === 'cancelled') throw new AppError('Une facture annulée ne peut pas être payée.', 400);
-    inv.status = 'paid'; inv.paymentMethod = paymentMethod; inv.paidAt = new Date();
-    await inv.save();
+
+    const already = await paidAmountFor(String(inv._id));
+    const balance = inv.totalAmount - already;
+    if (balance <= 0) throw new AppError('Cette facture est déjà soldée.', 400);
+
+    // Les moyens de la facture sont un sous-ensemble de ceux de la caisse ;
+    // « autre » n'existe que côté facture.
+    const method = paymentMethod === 'autre' ? 'other' : paymentMethod;
+    await registerPayment(
+      { invoiceId: String(inv._id), amount: balance, method, reference, payerName },
+      req.user!.id,
+    );
+
     res.json({ invoice: await Invoice.findById(inv._id).populate(INVOICE_POPULATE as any) });
   } catch (err) { next(err); }
 };
@@ -303,8 +483,15 @@ export const cancelInvoice = async (req: Request, res: Response, next: NextFunct
     if (!inv) throw new AppError('Facture introuvable.', 404);
     if (inv.status === 'paid')      throw new AppError('Une facture payée ne peut pas être annulée.', 400);
     if (inv.status === 'cancelled') throw new AppError('Cette facture est déjà annulée.', 400);
+    // Un encaissement a déjà eu lieu : il faut d'abord le rembourser en Caisse,
+    // sinon la recette resterait comptabilisée sans facture en face.
+    if ((inv.amountPaid ?? 0) > 0) {
+      throw new AppError('Cette facture a déjà reçu un règlement : remboursez le reçu depuis la Caisse avant de l\'annuler.', 400);
+    }
     inv.status = 'cancelled';
     await inv.save();
+    // Annule l'éventuelle écriture de recette liée à cette facture
+    await reverseInvoicePayment(inv.invoiceNumber, req.user!.id);
     res.json({ invoice: await Invoice.findById(inv._id).populate(INVOICE_POPULATE as any) });
   } catch (err) { next(err); }
 };
@@ -335,13 +522,23 @@ async function buildInvoicePdfBuffer(invoice: any, settings: any): Promise<Buffe
     const clinicAddress = [settings?.address?.street, settings?.address?.city, settings?.address?.country].filter(Boolean).join(', ');
     const clinicContact = [...(settings?.phones ?? []), settings?.email].filter(Boolean).join('  |  ');
 
-    const fmtPrice = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' XOF';
+    const CURRENCY_MAP: Record<string, string> = { XOF: 'FCFA', EUR: '€', USD: '$', GNF: 'GNF', XAF: 'FCFA', MRO: 'MRU' };
+    const curSymbol = CURRENCY_MAP[settings?.currency ?? 'XOF'] ?? 'FCFA';
+    const fmtPrice = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ' + curSymbol;
     const fmtDate  = (d?: any)   => d ? new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—';
 
-    const STATUS_LABEL: Record<string, string> = { draft: 'BROUILLON', sent: 'ENVOYÉE', paid: 'PAYÉE', cancelled: 'ANNULÉE' };
-    const STATUS_COLOR: Record<string, string> = { draft: '#d97706', sent: '#2563eb', paid: '#16a34a', cancelled: '#dc2626' };
-    const TYPE_LABEL:   Record<string, string> = { consultation: 'Consultation', lab: 'Analyse', pharmacy: 'Pharmacie', other: 'Autre' };
-    const TYPE_COLOR:   Record<string, string> = { consultation: '#2563eb', lab: '#0d9488', pharmacy: '#16a34a', other: '#6b7280' };
+    const STATUS_LABEL: Record<string, string> = { draft: 'BROUILLON', sent: 'ENVOYÉE', partial: 'PARTIELLEMENT RÉGLÉE', paid: 'PAYÉE', cancelled: 'ANNULÉE' };
+    const STATUS_COLOR: Record<string, string> = { draft: '#d97706', sent: '#2563eb', partial: '#ea580c', paid: '#16a34a', cancelled: '#dc2626' };
+    const TYPE_LABEL:   Record<string, string> = {
+      consultation: 'Consultation', lab: 'Analyse', pharmacy: 'Pharmacie',
+      hospitalisation: 'Sejour', bloc: 'Bloc op.', imagerie: 'Imagerie', maternite: 'Maternite',
+      other: 'Autre',
+    };
+    const TYPE_COLOR:   Record<string, string> = {
+      consultation: '#2563eb', lab: '#0d9488', pharmacy: '#16a34a',
+      hospitalisation: '#7c3aed', bloc: '#db2777', imagerie: '#0891b2', maternite: '#d97706',
+      other: '#6b7280',
+    };
     const PAY_LABEL:    Record<string, string> = { cash: 'Espèces', mobile_money: 'Mobile Money', insurance: 'Assurance', card: 'Carte bancaire', autre: 'Autre' };
     const STRUCT_LABEL: Record<string, string> = {
       cabinet: 'Cabinet médical', clinique: 'Clinique', hopital: 'Hôpital',
@@ -442,7 +639,19 @@ async function buildInvoicePdfBuffer(invoice: any, settings: any): Promise<Buffe
     }
     doc.fillColor('#111827').fontSize(12).font('Helvetica-Bold').text('TOTAL TTC :', tLabelX, y, { width: tLabelW, lineBreak: false });
     doc.fillColor('#1d4ed8').fontSize(13).font('Helvetica-Bold').text(fmtPrice(invoice.totalAmount), tValX, y, { width: tValW, align: 'right', lineBreak: false });
-    y += 32;
+    y += 24;
+
+    // Etat du reglement : visible seulement si la facture a deja encaisse
+    const amountPaid = (invoice as any).amountPaid ?? 0;
+    if (amountPaid > 0 && invoice.status !== 'paid') {
+      doc.fillColor('#16a34a').fontSize(10).font('Helvetica').text('Deja regle :', tLabelX, y, { width: tLabelW, lineBreak: false });
+      doc.fillColor('#16a34a').fontSize(10).text(fmtPrice(amountPaid), tValX, y, { width: tValW, align: 'right', lineBreak: false });
+      y += 16;
+      doc.fillColor('#d97706').fontSize(11).font('Helvetica-Bold').text('Reste a payer :', tLabelX, y, { width: tLabelW, lineBreak: false });
+      doc.fillColor('#d97706').fontSize(11).font('Helvetica-Bold').text(fmtPrice(invoice.totalAmount - amountPaid), tValX, y, { width: tValW, align: 'right', lineBreak: false });
+      y += 18;
+    }
+    y += 8;
 
     // Assurance + paiement + notes
     if (invoice.paymentMethod || (invoice as any).insuranceProvider || invoice.notes) {

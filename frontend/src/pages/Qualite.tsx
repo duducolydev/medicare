@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Badge, Button, Card } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
+import { useDateFormatter } from '../context/SettingsContext';
 import {
   getIncidents, createIncident, updateIncident, addAction, updateAction, deleteAction, getStats,
   type Incident, type IncidentType, type IncidentCategory, type IncidentSeverity,
@@ -73,13 +74,6 @@ const ACTION_STATUS_LABEL: Record<ActionStatus, string> = {
 const ACTION_STATUS_TONE: Record<ActionStatus, string> = {
   pending: 'neutral', 'in-progress': 'primary', completed: 'success',
 };
-
-function fmtDate(d: string | Date): string {
-  return new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
-}
-function fmtShort(d: string | Date): string {
-  return new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
-}
 
 // ── Stat card ─────────────────────────────────────────────────────────────────
 
@@ -296,6 +290,7 @@ function IncidentCard({
   staff:    { _id: string; firstName: string; lastName: string }[];
   onUpdate: (updated: Incident) => void;
 }) {
+  const { fmtDate } = useDateFormatter();
   const [expanded, setExpanded]     = useState(false);
   const [showActionModal, setShowActionModal] = useState(false);
   const [updatingStatus, setUpdatingStatus]   = useState(false);
@@ -372,7 +367,7 @@ function IncidentCard({
             <span style={{ fontSize: 12, color: 'var(--neutral-400)' }}>·</span>
             <span style={{ fontSize: 12, color: 'var(--neutral-500)' }}>{incident.location}</span>
             <span style={{ fontSize: 12, color: 'var(--neutral-400)' }}>·</span>
-            <span style={{ fontSize: 12, color: 'var(--neutral-400)' }}>{fmtShort(incident.occurredAt)}</span>
+            <span style={{ fontSize: 12, color: 'var(--neutral-400)' }}>{fmtDate(incident.occurredAt)}</span>
           </div>
         </div>
 
@@ -462,9 +457,9 @@ function IncidentCard({
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                           <span style={{ fontSize: 11.5, color: 'var(--neutral-500)' }}>👤 {responsible}</span>
                           <span style={{ fontSize: 11.5, color: overdue ? '#dc2626' : 'var(--neutral-500)', fontWeight: overdue ? 700 : 400 }}>
-                            📅 {fmtShort(action.dueDate)}{overdue ? ' ⚠ dépassé' : ''}
+                            📅 {fmtDate(action.dueDate)}{overdue ? ' ⚠ dépassé' : ''}
                           </span>
-                          {action.completedAt && <span style={{ fontSize: 11.5, color: 'var(--success-600)' }}>✓ {fmtShort(action.completedAt)}</span>}
+                          {action.completedAt && <span style={{ fontSize: 11.5, color: 'var(--success-600)' }}>✓ {fmtDate(action.completedAt)}</span>}
                         </div>
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 5, alignItems: 'flex-end', flexShrink: 0 }}>
@@ -491,7 +486,7 @@ function IncidentCard({
           {/* Notes de clôture */}
           {incident.closureNotes && (
             <div style={{ padding: '10px 14px', background: 'var(--success-50)', borderRadius: 10, border: '1px solid var(--success-200)' }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--success-700)', marginBottom: 4 }}>✓ Clôture — {incident.closedAt ? fmtShort(incident.closedAt) : ''}</div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--success-700)', marginBottom: 4 }}>✓ Clôture — {incident.closedAt ? fmtDate(incident.closedAt) : ''}</div>
               <p style={{ margin: 0, fontSize: 13, color: 'var(--neutral-700)' }}>{incident.closureNotes}</p>
             </div>
           )}

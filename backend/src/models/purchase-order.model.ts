@@ -2,8 +2,21 @@ import mongoose, { Document, Schema } from 'mongoose';
 
 export type PurchaseOrderStatus = 'draft' | 'sent' | 'partially_received' | 'received' | 'cancelled';
 
+/**
+ * Nature de l'article commandé.
+ *  - 'supply' : article d'approvisionnement (SupplyItem) — stock simple
+ *  - 'drug'   : médicament du catalogue Pharmacie (Drug) — entre en stock par lot,
+ *               avec numéro de lot et date de péremption
+ *
+ * Les deux stocks restent distincts dans leur gestion (la traçabilité par lot est
+ * indispensable aux médicaments), mais l'achat est unifié : une même commande
+ * fournisseur peut contenir des consommables et des médicaments.
+ */
+export type PurchaseItemKind = 'supply' | 'drug';
+
 export interface IPurchaseOrderItem {
   item:             mongoose.Types.ObjectId;
+  itemKind:         PurchaseItemKind;
   quantityOrdered:  number;
   quantityReceived: number;
   unitPrice:        number;
@@ -23,7 +36,11 @@ export interface IPurchaseOrder extends Document {
 }
 
 const PurchaseOrderItemSchema = new Schema<IPurchaseOrderItem>({
-  item:             { type: Schema.Types.ObjectId, ref: 'SupplyItem', required: true },
+  // La collection cible dépend de itemKind : le populate est fait explicitement
+  // dans le contrôleur (voir populateOrderItems), car un refPath imbriqué dans
+  // un tableau est source d'erreurs silencieuses.
+  item:             { type: Schema.Types.ObjectId, required: true },
+  itemKind:         { type: String, enum: ['supply', 'drug'], default: 'supply', required: true },
   quantityOrdered:  { type: Number, required: true, min: 1 },
   quantityReceived: { type: Number, default: 0, min: 0 },
   unitPrice:        { type: Number, required: true, min: 0 },

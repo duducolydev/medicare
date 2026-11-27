@@ -152,7 +152,31 @@ export const createDispensing = (data: {
   consultationId?:  string;
   emergencyId?:     string;
   notes?:           string;
+  /** Lignes d'ordonnance servies : elles seront marquées comme délivrées */
+  prescriptionRefs?: { recordId: string; lineIndex: number }[];
 }) => api.post('/pharmacy/dispensings', data).then(r => r.data as { dispensing: Dispensing });
+
+// ── Ordonnances à délivrer ────────────────────────────────────────────────────
+
+/** Ligne d'ordonnance reliée au catalogue et pas encore délivrée. */
+export interface PendingPrescription {
+  recordId:      string;
+  lineIndex:     number;
+  date:          string;
+  doctorName:    string | null;
+  medication:    string;
+  dosage:        string;
+  frequency:     string;
+  duration:      string;
+  instructions?: string;
+  quantity:      number;
+  drug:          { _id: string; name: string; form?: string; dosage?: string; unit?: string };
+  availableStock: number;
+}
+
+export const getPendingPrescriptions = (patientId: string) =>
+  api.get(`/pharmacy/prescriptions/${patientId}`)
+     .then(r => r.data as { prescriptions: PendingPrescription[] });
 
 export const getDispensingById = (id: string) =>
   api.get(`/pharmacy/dispensings/${id}`).then(r => r.data as { dispensing: Dispensing });

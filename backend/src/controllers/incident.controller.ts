@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { nextSequence, maxExistingSeq } from '../models/counter.model';
 import { Incident } from '../models/incident.model';
 import { AppError } from '../middlewares/error.middleware';
 import { pushNotif, pushToRoles } from '../services/notification.service';
@@ -16,9 +17,9 @@ const POPULATE = [
 // ── Numéro auto ───────────────────────────────────────────────────────────────
 
 async function nextNumber(): Promise<string> {
-  const year  = new Date().getFullYear();
-  const count = await Incident.countDocuments();
-  return `INC-${year}-${String(count + 1).padStart(4, '0')}`;
+  const year   = new Date().getFullYear();
+  const prefix = `INC-${year}-`;
+  return nextSequence('incident:' + year, prefix, 4, () => maxExistingSeq(Incident, 'incidentNumber', prefix));
 }
 
 // GET /quality/incidents
@@ -59,8 +60,15 @@ export const getIncidents = async (req: Request, res: Response, next: NextFuncti
 export const createIncident = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const incidentNumber = await nextNumber();
+
+    // Le front nomme ce champ `patientId`, le schéma attend `patient` : sans ce
+    // rapprochement, Mongoose écartait la clé inconnue et le patient concerné
+    // n'était jamais rattaché à la déclaration.
+    const { patientId, ...body } = req.body as Record<string, unknown>;
+
     const created = await Incident.create({
-      ...req.body,
+      ...body,
+      ...(patientId ? { patient: patientId } : {}),
       incidentNumber,
       declaredBy: req.user!.id,
       status: 'declared',

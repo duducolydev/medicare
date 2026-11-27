@@ -48,7 +48,10 @@ export const getStaffById = async (req: Request, res: Response, next: NextFuncti
 
 export const createStaff = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { email, firstName, lastName, phone, roleId } = req.body;
+    // `position` et `driverLicense` sont saisis dans le même formulaire que
+    // l'identité : sans eux ici, un chauffeur créé arrivait sans son poste ni
+    // son permis, et il fallait rouvrir la fiche pour les enregistrer.
+    const { email, firstName, lastName, phone, roleId, position, driverLicense } = req.body;
 
     if (!email || !firstName || !lastName || !roleId)
       throw new AppError('Champs obligatoires manquants.', 400);
@@ -69,6 +72,8 @@ export const createStaff = async (req: Request, res: Response, next: NextFunctio
       password: tempPassword,
       mustChangePassword: true,
       roleRef: roleId,
+      ...(position      ? { position }      : {}),
+      ...(driverLicense ? { driverLicense } : {}),
     });
 
     sendWelcomeEmail({ to: email, firstName, lastName, password: tempPassword, clinicName })

@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Icon, Logo } from '../components/ui';
-import { useSettings } from '../context/SettingsContext';
+import { useSettings, useDateFormatter } from '../context/SettingsContext';
 import { useAuth } from '../context/AuthContext';
 import { LandingBlogPost, fetchBlogPost } from '../services/landing';
 
@@ -21,6 +21,7 @@ function categoryStyle(cat: string) {
 export default function BlogDetail() {
   const { slug }      = useParams<{ slug: string }>();
   const navigate      = useNavigate();
+  const { fmtDate }   = useDateFormatter();
   const { settings }  = useSettings();
   const { isAuthenticated } = useAuth();
 
@@ -170,7 +171,7 @@ export default function BlogDetail() {
                     <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--neutral-900)' }}>{post.author}</div>
                     {post.publishedAt && (
                       <div style={{ fontSize: 12.5, color: 'var(--neutral-400)' }}>
-                        Publié le {new Date(post.publishedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}
+                        Publié le {fmtDate(post.publishedAt)}
                       </div>
                     )}
                   </div>
@@ -212,6 +213,7 @@ export default function BlogDetail() {
 }
 
 function PostMeta({ post, light }: { post: LandingBlogPost; light?: boolean }) {
+  const { fmtDate } = useDateFormatter();
   const c = light ? 'rgba(255,255,255,0.75)' : 'var(--neutral-500)';
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap', fontSize: 13.5, color: c }}>
@@ -221,7 +223,7 @@ function PostMeta({ post, light }: { post: LandingBlogPost; light?: boolean }) {
       {post.publishedAt && (
         <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <Icon name="calendar" size={14}/>
-          {new Date(post.publishedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}
+          {fmtDate(post.publishedAt)}
         </span>
       )}
       {post.readTime && (

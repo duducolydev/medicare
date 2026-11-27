@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { Badge, Avatar, Button, Card } from '../components/ui';
+import { useLocation } from 'react-router-dom';
+import { Badge, Button, Card } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
+import { usePermissions } from '../hooks/usePermissions';
+import { useCurrencySymbol, useDateFormatter } from '../context/SettingsContext';
 import {
   getExamTypes, getRequests, createRequest, updateRequestStatus,
   uploadExamImage, deleteExamImage, saveReport, cancelRequest,
@@ -36,15 +38,6 @@ const CATEGORY_ICON: Record<ImagingCategory, string> = {
   autre:          'more',
 };
 
-const CATEGORY_COLOR: Record<ImagingCategory, string> = {
-  radiologie:    'primary',
-  scanner:       'teal',
-  irm:           'info',
-  echographie:   'success',
-  mammographie:  'warning',
-  scintigraphie: 'neutral',
-  autre:         'neutral',
-};
 
 const STATUS_LABEL: Record<ImagingStatus, string> = {
   'requested':   'Reçue',
@@ -74,12 +67,6 @@ const URGENCY_TONE: Record<ImagingUrgency, string> = {
   stat:    'danger',
 };
 
-function fmtDate(d: string | Date): string {
-  return new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
-}
-function fmtDateTime(d: string | Date): string {
-  return new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
 
 // ── Stat card ─────────────────────────────────────────────────────────────────
 
@@ -248,6 +235,7 @@ function NewRequestModal({
   onClose:   () => void;
   onCreated: (r: ImagingRequest) => void;
 }) {
+  const cur = useCurrencySymbol();
   const [step, setStep]         = useState(1);
   const [patientId, setPatientId] = useState(prefill?.patientId ?? '');
   const [doctorId, setDoctorId]   = useState(prefill?.doctorId  ?? '');
@@ -401,7 +389,7 @@ function NewRequestModal({
               {selectedIds.length > 0 && (
                 <div style={{ padding: '12px 16px', background: 'var(--primary-50)', borderRadius: 10, border: '1px solid var(--primary-200)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--primary-700)' }}>{selectedIds.length} examen{selectedIds.length > 1 ? 's' : ''} sélectionné{selectedIds.length > 1 ? 's' : ''}</span>
-                  <span style={{ fontSize: 14, fontWeight: 800, color: 'var(--primary-700)' }}>{selectedTotal.toLocaleString('fr-FR')} FCFA</span>
+                  <span style={{ fontSize: 14, fontWeight: 800, color: 'var(--primary-700)' }}>{selectedTotal.toLocaleString('fr-FR')} {cur}</span>
                 </div>
               )}
             </div>
@@ -438,11 +426,11 @@ function NewRequestModal({
                   </div>
                 ))}
                 <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '10px 14px', background: 'var(--primary-50)', borderRadius: 8, border: '1px solid var(--primary-200)' }}>
-                  <span style={{ fontSize: 15, fontWeight: 800, color: 'var(--primary-700)' }}>Total : {selectedTotal.toLocaleString('fr-FR')} FCFA</span>
+                  <span style={{ fontSize: 15, fontWeight: 800, color: 'var(--primary-700)' }}>Total : {selectedTotal.toLocaleString('fr-FR')} {cur}</span>
                 </div>
               </div>
 
-              {t => {
+              {(() => {
                 const prep = examTypes.filter(et => selectedIds.includes(et._id) && et.preparation);
                 return prep.length > 0 ? (
                   <div style={{ padding: '14px 16px', background: '#fffbeb', borderRadius: 10, border: '1px solid #fcd34d' }}>
@@ -455,7 +443,7 @@ function NewRequestModal({
                     ))}
                   </div>
                 ) : null;
-              }}
+              })()}
 
               {error && <p style={{ color: 'var(--danger-600)', fontSize: 13 }}>{error}</p>}
             </div>
@@ -545,22 +533,24 @@ function ReportModal({
 // ── Carte demande ─────────────────────────────────────────────────────────────
 
 function RequestCard({
-  request, onStatusChange, onUploadImage, onOpenReport, onCancel, role,
+  request, onStatusChange, onUploadImage, onOpenReport, onCancel, canWriteImaging,
 }: {
   request:        ImagingRequest;
   onStatusChange: (id: string, status: ImagingStatus) => void;
   onUploadImage:  (requestId: string, examId: string) => void;
   onOpenReport:   (requestId: string, examId: string, examName: string, existing?: { text: string; impression?: string }) => void;
   onCancel:       (id: string) => void;
-  role:           string;
+  canWriteImaging: boolean;
 }) {
+  const { fmtDate } = useDateFormatter();
   const [expanded, setExpanded] = useState(false);
   const pat     = request.patient;
   const doc     = request.doctor;
   const patName = pat?.user ? `${pat.user.firstName} ${pat.user.lastName}` : 'Patient inconnu';
   const drName  = doc?.user ? `Dr. ${doc.user.firstName} ${doc.user.lastName}` : 'Médecin inconnu';
 
-  const canManage = role === 'admin' || role === 'staff';
+  // Le droit vient du rôle détaillé, transmis par la page
+  const canManage = canWriteImaging;
 
   const nextStatus: Record<ImagingStatus, ImagingStatus | null> = {
     'requested':   'scheduled',
@@ -736,7 +726,6 @@ function RequestCard({
 export default function Imagerie() {
   const { user } = useAuth();
   const location = useLocation();
-  const navigate = useNavigate();
 
   // Cross-module state
   const prescribeFor = (location.state as { prescribeFor?: { patientId: string; patientName: string; doctorId?: string; consultationId?: string } } | null)?.prescribeFor;
@@ -766,6 +755,7 @@ export default function Imagerie() {
   const [reportModal, setReportModal] = useState<{ requestId: string; examId: string; examName: string; existing?: { text: string; impression?: string } } | null>(null);
 
   const isAdmin = user?.role === 'admin';
+  const { canWrite } = usePermissions();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -901,7 +891,7 @@ export default function Imagerie() {
               <div>
                 {filtered.map(r => (
                   <RequestCard
-                    key={r._id} request={r} role={user?.role ?? ''}
+                    key={r._id} request={r} canWriteImaging={canWrite('imagerie')}
                     onStatusChange={handleStatusChange}
                     onUploadImage={handleOpenUpload}
                     onOpenReport={(rid, eid, name, existing) => setReportModal({ requestId: rid, examId: eid, examName: name, existing })}
@@ -954,6 +944,7 @@ export default function Imagerie() {
 function CatalogueTab({
   examTypes, isAdmin, onRefresh,
 }: { examTypes: ImagingExamType[]; isAdmin: boolean; onRefresh: () => void }) {
+  const cur = useCurrencySymbol();
   const [editModal, setEditModal] = useState<ImagingExamType | null>(null);
   const [createModal, setCreateModal] = useState(false);
 
@@ -998,7 +989,7 @@ function CatalogueTab({
                     </div>
                     <div style={{ textAlign: 'right', flexShrink: 0 }}>
                       <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--primary-700)' }}>{t.price.toLocaleString('fr-FR')}</div>
-                      <div style={{ fontSize: 10, color: 'var(--neutral-400)' }}>FCFA · {t.turnaroundHours}h</div>
+                      <div style={{ fontSize: 10, color: 'var(--neutral-400)' }}>{cur} · {t.turnaroundHours}h</div>
                     </div>
                   </div>
                   {isAdmin && (
@@ -1029,6 +1020,7 @@ function CatalogueTab({
 function ExamTypeModal({
   examType, onClose, onSaved,
 }: { examType?: ImagingExamType; onClose: () => void; onSaved: () => void }) {
+  const cur = useCurrencySymbol();
   const [name, setName]           = useState(examType?.name ?? '');
   const [code, setCode]           = useState(examType?.code ?? '');
   const [category, setCategory]   = useState<ImagingCategory>(examType?.category ?? 'radiologie');
@@ -1082,7 +1074,7 @@ function ExamTypeModal({
             <div><label style={labelStyle}>Zone anatomique</label><input value={bodyPart} onChange={e => setBodyPart(e.target.value)} style={inputStyle} placeholder="Thorax, Abdomen…"/></div>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <div><label style={labelStyle}>Prix (FCFA) *</label><input type="number" value={price} onChange={e => setPrice(e.target.value)} style={inputStyle} min={0}/></div>
+            <div><label style={labelStyle}>Prix ({cur}) *</label><input type="number" value={price} onChange={e => setPrice(e.target.value)} style={inputStyle} min={0}/></div>
             <div><label style={labelStyle}>Délai (heures) *</label><input type="number" value={hours} onChange={e => setHours(e.target.value)} style={inputStyle} min={1}/></div>
           </div>
           <div><label style={labelStyle}>Préparation requise</label><input value={prep} onChange={e => setPrep(e.target.value)} style={inputStyle} placeholder="À jeun 4h, allergie à signaler…"/></div>

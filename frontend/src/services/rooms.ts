@@ -22,6 +22,8 @@ export interface Room {
   status:     RoomStatus;
   beds:       Bed[];
   notes?:     string;
+  /** Tarif journalier du séjour (0 = non facturé) */
+  dailyRate:  number;
   createdAt:  string;
 }
 
@@ -45,6 +47,7 @@ export interface CreateRoomPayload {
   type?:      RoomType;
   totalBeds?: number;
   notes?:     string;
+  dailyRate?: number;
 }
 
 export interface UpdateRoomPayload {
@@ -54,6 +57,7 @@ export interface UpdateRoomPayload {
   status?:    RoomStatus;
   totalBeds?: number;
   notes?:     string;
+  dailyRate?: number;
 }
 
 export const getRooms = (params?: Record<string, unknown>) =>

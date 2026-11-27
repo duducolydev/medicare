@@ -4,16 +4,25 @@ import Button  from '../components/ui/Button';
 import Badge   from '../components/ui/Badge';
 import Icon    from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
+import { useCurrencySymbol, useDateFormatter } from '../context/SettingsContext';
 import {
   getInvoices, getInvoiceStats, createInvoice, updateInvoice,
-  sendInvoice, markAsPaid, cancelInvoice, downloadInvoicePdf,
-  type Invoice, type InvoiceStats, type InvoiceLine, type InvoiceLineType,
-  type PaymentMethod,
+  sendInvoice, cancelInvoice, downloadInvoicePdf,
+  type Invoice, type InvoiceStats, type InvoiceLineType,
 } from '../services/billing';
+import {
+  createPayment, METHOD_LABEL as CASH_METHOD_LABEL, METHOD_COLOR, METHOD_ICON,
+  COUNTER_METHODS, type PaymentMethod as CashMethod,
+} from '../services/payments';
 import { getConsultations, type Consultation } from '../services/consultations';
 import { getLabRequests, type LabRequest }      from '../services/laboratory';
 import { getPatientDispensings, type Dispensing } from '../services/pharmacy';
+import { getAdmissions, type Admission }        from '../services/hospitalisation';
+import { getInterventions, type BlocIntervention } from '../services/bloc';
+import { getPatientImagingHistory, type ImagingRequest } from '../services/imaging';
+import { getDeliveries, type Delivery }         from '../services/maternite';
 import { adminGetAllPatients } from '../services/patients';
+import { getInsurers, type Insurer } from '../services/insurance';
 import type { Patient } from '../types';
 import { exportCSV, csvFilename } from '../utils/csv';
 import { confirmAction } from '../lib/confirm';
@@ -21,25 +30,60 @@ import { confirmAction } from '../lib/confirm';
 // ── Constantes ────────────────────────────────────────────────────────────────
 
 const STATUS_LABEL: Record<string, string> = {
-  draft: 'Brouillon', sent: 'Envoyée', paid: 'Payée', cancelled: 'Annulée',
+  draft: 'Brouillon', sent: 'Envoyée', partial: 'Partiellement réglée', paid: 'Payée', cancelled: 'Annulée',
 };
 const STATUS_TONE: Record<string, 'neutral' | 'primary' | 'success' | 'warning' | 'danger' | 'teal' | 'info'> = {
-  draft: 'neutral', sent: 'info', paid: 'success', cancelled: 'danger',
+  draft: 'neutral', sent: 'info', partial: 'warning', paid: 'success', cancelled: 'danger',
 };
 const PAYMENT_LABEL: Record<string, string> = {
   cash: 'Espèces', mobile_money: 'Mobile Money', insurance: 'Assurance', card: 'Carte bancaire', autre: 'Autre',
 };
+const DELIVERY_TYPE_LABEL: Record<string, string> = {
+  vaginal: 'Voie basse', cesarean: 'Césarienne', forceps: 'Forceps', vacuum: 'Ventouse',
+};
 const LINE_TYPE_COLOR: Record<string, string> = {
   consultation: 'var(--primary-600)', lab: 'var(--teal-600)',
-  pharmacy: 'var(--success-600)',     other: 'var(--neutral-500)',
+  pharmacy: 'var(--success-600)',
+  hospitalisation: '#7C3AED', bloc: '#DB2777', imagerie: '#0891B2', maternite: '#D97706',
+  other: 'var(--neutral-500)',
 };
 const LINE_TYPE_LABEL: Record<string, string> = {
-  consultation: 'Consultation', lab: 'Labo', pharmacy: 'Pharma', other: 'Autre',
+  consultation: 'Consultation', lab: 'Labo', pharmacy: 'Pharma',
+  hospitalisation: 'Séjour', bloc: 'Bloc', imagerie: 'Imagerie', maternite: 'Maternité',
+  other: 'Autre',
 };
+
+/** Sources facturables disponibles pour un patient. */
+interface BillingSources {
+  consultations:   Consultation[];
+  labRequests:     LabRequest[];
+  dispensings:     Dispensing[];
+  admissions:      Admission[];
+  interventions:   BlocIntervention[];
+  imagingRequests: ImagingRequest[];
+  deliveries:      Delivery[];
+}
+
+/** Nuits facturables d'un séjour — même règle que le backend : minuits franchis, minimum 1. */
+function nights(a: Admission): number {
+  const start = new Date(a.admissionDate); start.setHours(0, 0, 0, 0);
+  const end   = a.dischargeDate ? new Date(a.dischargeDate) : new Date();
+  end.setHours(0, 0, 0, 0);
+  return Math.max(1, Math.round((end.getTime() - start.getTime()) / 86_400_000));
+}
+
+function admissionAmount(a: Admission): number {
+  return nights(a) * ((a.roomRef as any)?.dailyRate ?? 0);
+}
+
+function imagingAmount(r: ImagingRequest): number {
+  return (r.exams ?? []).reduce((s, e) => s + ((e.examType as any)?.price ?? 0), 0);
+}
 const TABS: { id: string; label: string }[] = [
   { id: 'all', label: 'Toutes' },
   { id: 'draft', label: 'Brouillons' },
   { id: 'sent',  label: 'Envoyées' },
+  { id: 'partial', label: 'Partielles' },
   { id: 'paid',  label: 'Payées' },
   { id: 'cancelled', label: 'Annulées' },
 ];
@@ -49,37 +93,89 @@ const inputSt: React.CSSProperties = {
   fontSize: 13, outline: 'none', width: '100%', boxSizing: 'border-box',
   fontFamily: 'inherit', color: 'var(--neutral-900)', background: 'white',
 };
-function fmtPrice(n: number) { return new Intl.NumberFormat('fr-FR').format(n) + ' XOF'; }
-function fmtDate(d: string) { return new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' }); }
-
 // ── PayModal ──────────────────────────────────────────────────────────────────
 
 function PayModal({ invoice, onClose, onPaid }: { invoice: Invoice; onClose: () => void; onPaid: (inv: Invoice) => void }) {
-  const [method, setMethod]   = useState<PaymentMethod>('cash');
-  const [saving, setSaving]   = useState(false);
-  const [error,  setError]    = useState('');
+  const cur      = useCurrencySymbol();
+  const fmtPrice = (n: number) => new Intl.NumberFormat('fr-FR').format(n) + ' ' + cur;
+  const paid     = invoice.amountPaid ?? 0;
+  const balance  = invoice.totalAmount - paid;
 
+  const [method,    setMethod]    = useState<CashMethod>('cash');
+  const [amount,    setAmount]    = useState(String(balance));
+  const [reference, setReference] = useState('');
+  const [saving,    setSaving]    = useState(false);
+  const [error,     setError]     = useState('');
+  const value = Number(amount) || 0;
+
+  // L'encaissement passe par la Caisse : un reçu numéroté est émis et la session
+  // de caisse du guichetier est créditée lorsqu'il s'agit d'espèces.
   const handle = async () => {
     setSaving(true); setError('');
-    try { onPaid((await markAsPaid(invoice._id, method)).invoice); onClose(); }
-    catch (e: any) { setError(e?.response?.data?.message ?? 'Erreur.'); setSaving(false); }
+    try {
+      const { invoice: updated } = await createPayment({
+        invoiceId: invoice._id,
+        amount:    value,
+        method,
+        reference: reference.trim() || undefined,
+      });
+      onPaid(updated as Invoice);
+      onClose();
+    } catch (e: any) { setError(e?.response?.data?.message ?? 'Erreur.'); setSaving(false); }
   };
 
   return (
-    <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.4)', display:'flex', alignItems:'center', justifyContent:'center', zIndex:1000 }}>
-      <div style={{ background:'white', borderRadius:16, width:380, padding:28, boxShadow:'0 20px 60px rgba(0,0,0,0.18)' }}>
+    <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.4)', display:'flex', alignItems:'center', justifyContent:'center', zIndex:1000, padding:20 }}>
+      <div style={{ background:'white', borderRadius:16, width:460, maxHeight:'92vh', overflowY:'auto', padding:28, boxShadow:'0 20px 60px rgba(0,0,0,0.18)' }}>
         <div style={{ fontSize:16, fontWeight:800, marginBottom:6 }}>Encaisser la facture</div>
-        <div style={{ fontSize:13, color:'var(--neutral-500)', marginBottom:20 }}>
-          {invoice.invoiceNumber} — {fmtPrice(invoice.totalAmount)}
+        <div style={{ fontSize:13, color:'var(--neutral-500)', marginBottom:16 }}>
+          {invoice.invoiceNumber} — total {fmtPrice(invoice.totalAmount)}
         </div>
-        <label style={{ fontSize:11, fontWeight:700, color:'var(--neutral-500)', letterSpacing:'0.06em', marginBottom:6, display:'block' }}>MODE DE PAIEMENT</label>
-        <select value={method} onChange={e => setMethod(e.target.value as PaymentMethod)} style={inputSt}>
-          {Object.entries(PAYMENT_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-        </select>
+
+        <div style={{ display:'flex', gap:8, flexWrap:'wrap', marginBottom:18 }}>
+          {paid > 0 && <Badge tone="success" size="sm">Déjà réglé {fmtPrice(paid)}</Badge>}
+          <Badge tone="warning" size="sm">Reste à payer {fmtPrice(balance)}</Badge>
+        </div>
+
+        <label style={{ fontSize:11, fontWeight:700, color:'var(--neutral-500)', letterSpacing:'0.06em', marginBottom:6, display:'block' }}>MOYEN DE PAIEMENT</label>
+        <div style={{ display:'flex', flexWrap:'wrap', gap:6, marginBottom:16 }}>
+          {COUNTER_METHODS.map(m => (
+            <button key={m} onClick={() => setMethod(m)}
+              style={{ padding:'7px 12px', borderRadius:20, border:'1.5px solid ' + (method===m ? METHOD_COLOR[m] : 'var(--neutral-200)'), background: method===m ? METHOD_COLOR[m] + '14' : 'white', color: method===m ? METHOD_COLOR[m] : 'var(--neutral-600)', fontSize:12.5, fontWeight: method===m ? 700 : 500, cursor:'pointer', display:'flex', alignItems:'center', gap:6 }}>
+              <Icon name={METHOD_ICON[m]} size={13} color="currentColor"/>
+              {CASH_METHOD_LABEL[m]}
+            </button>
+          ))}
+        </div>
+
+        <div style={{ display:'flex', gap:12 }}>
+          <div style={{ flex:1 }}>
+            <label style={{ fontSize:11, fontWeight:700, color:'var(--neutral-500)', letterSpacing:'0.06em', marginBottom:6, display:'block' }}>MONTANT ({cur})</label>
+            <input type="number" min={1} max={balance} value={amount} onChange={e => setAmount(e.target.value)} style={inputSt}/>
+            {value > 0 && value < balance && (
+              <div style={{ marginTop:6, fontSize:11.5, color:'var(--warning-700)', fontWeight:600 }}>
+                Règlement partiel — reste {fmtPrice(balance - value)}
+              </div>
+            )}
+          </div>
+          <div style={{ flex:1 }}>
+            <label style={{ fontSize:11, fontWeight:700, color:'var(--neutral-500)', letterSpacing:'0.06em', marginBottom:6, display:'block' }}>RÉFÉRENCE</label>
+            <input value={reference} onChange={e => setReference(e.target.value)} style={inputSt} placeholder="N° de transaction"/>
+          </div>
+        </div>
+
+        {method === 'cash' && (
+          <div style={{ marginTop:14, fontSize:11.5, color:'var(--neutral-500)' }}>
+            Un règlement en espèces exige une caisse ouverte (module Caisse &amp; Paiements).
+          </div>
+        )}
+
         {error && <div style={{ marginTop:12, fontSize:12, color:'var(--danger-600)', background:'var(--danger-50)', padding:'8px 12px', borderRadius:8 }}>{error}</div>}
         <div style={{ display:'flex', gap:10, justifyContent:'flex-end', marginTop:20 }}>
           <Button variant="secondary" size="md" onClick={onClose}>Annuler</Button>
-          <Button variant="primary" size="md" loading={saving} onClick={handle} iconLeft="check">Confirmer le paiement</Button>
+          <Button variant="primary" size="md" loading={saving} disabled={saving || value <= 0 || value > balance} onClick={handle} icon="check">
+            Encaisser {value > 0 ? fmtPrice(value) : ''}
+          </Button>
         </div>
       </div>
     </div>
@@ -99,6 +195,8 @@ function InvoiceEditModal({ invoice, onClose, onSaved }: { invoice: Invoice; onC
   const [insCoverage,   setInsCoverage]   = useState(String(invoice.insuranceCoverage ?? ''));
   const [saving,        setSaving]        = useState(false);
   const [error,         setError]         = useState('');
+  const cur      = useCurrencySymbol();
+  const fmtPrice = (n: number) => new Intl.NumberFormat('fr-FR').format(n) + ' ' + cur;
 
   const subtotal = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
   const insAmt   = useInsurance && insCoverage ? Math.round(subtotal * parseFloat(insCoverage) / 100) : 0;
@@ -198,7 +296,7 @@ function InvoiceEditModal({ invoice, onClose, onSaved }: { invoice: Invoice; onC
             ) : (
               <div style={{ display:'flex', alignItems:'center', gap:10 }}>
                 <div style={{ flex:1 }}>
-                  <label style={{ fontSize:10, fontWeight:700, color:'var(--neutral-400)', letterSpacing:'0.06em', marginBottom:4, display:'block' }}>REMISE (XOF)</label>
+                  <label style={{ fontSize:10, fontWeight:700, color:'var(--neutral-400)', letterSpacing:'0.06em', marginBottom:4, display:'block' }}>REMISE ({cur})</label>
                   <input type="number" min={0} value={discount} onChange={e => setDiscount(e.target.value)} style={{ ...inputSt, fontSize:12 }}/>
                 </div>
               </div>
@@ -237,16 +335,23 @@ function NewInvoiceModal({
   onClose: () => void;
   onSaved: (inv: Invoice) => void;
 }) {
-  type SelPat = { _id: string; name: string; insurance?: { provider: string; coverage: number; memberId?: string } };
+  type SelPat = { _id: string; name: string; insurance?: { provider: string; coverage: number; memberId?: string; insurer?: string } };
 
+  const cur      = useCurrencySymbol();
+  const fmtPrice = (n: number) => new Intl.NumberFormat('fr-FR').format(n) + ' ' + cur;
+  const { fmtDate } = useDateFormatter();
   const [patSearch,      setPatSearch]      = useState(initialPatient?.name ?? '');
   const [patResults,     setPatResults]     = useState<Patient[]>([]);
   const [selectedPat,    setSelectedPat]    = useState<SelPat | null>(initialPatient ?? null);
-  const [sources,        setSources]        = useState<{ consultations: Consultation[]; labRequests: LabRequest[]; dispensings: Dispensing[] } | null>(null);
+  const [sources,        setSources]        = useState<BillingSources | null>(null);
   const [loadSrc,        setLoadSrc]        = useState(false);
   const [selConsId,      setSelConsId]      = useState(initialConsultationId ?? '');
   const [selLabIds,      setSelLabIds]      = useState<string[]>([]);
   const [selDispIds,     setSelDispIds]     = useState<string[]>([]);
+  const [selAdmIds,      setSelAdmIds]      = useState<string[]>([]);
+  const [selBlocIds,     setSelBlocIds]     = useState<string[]>([]);
+  const [selImgIds,      setSelImgIds]      = useState<string[]>([]);
+  const [selDelivIds,    setSelDelivIds]    = useState<string[]>([]);
   const [manualLines,    setManualLines]    = useState<ManualLine[]>([]);
   const [discount,       setDiscount]       = useState('');
   const [applyInsurance, setApplyInsurance] = useState(false);
@@ -267,20 +372,30 @@ function NewInvoiceModal({
     return () => clearTimeout(t);
   }, [patSearch, selectedPat]);
 
-  // Fetch sources when patient selected
+  // Fetch sources when patient selected.
+  // allSettled : un module désactivé ou interdit ne doit pas vider toute la liste.
   useEffect(() => {
     if (!selectedPat) { setSources(null); return; }
+    const pid = selectedPat._id;
     setLoadSrc(true);
-    Promise.all([
-      getConsultations({ patient: selectedPat._id, limit: 10 }),
-      getLabRequests({ patient: selectedPat._id, limit: 20 }),
-      getPatientDispensings(selectedPat._id),
-    ]).then(([c, l, d]) => setSources({
-      consultations: c.consultations,
-      labRequests:   l.requests.filter((r: LabRequest) => r.status !== 'cancelled'),
-      dispensings:   d.dispensings.filter((d: Dispensing) => d.status === 'completed'),
-    })).catch(() => setSources({ consultations: [], labRequests: [], dispensings: [] }))
-     .finally(() => setLoadSrc(false));
+    Promise.allSettled([
+      getConsultations({ patient: pid, limit: 10 }),
+      getLabRequests({ patient: pid, limit: 20 }),
+      getPatientDispensings(pid),
+      getAdmissions({ patient: pid, limit: 20 }),
+      getInterventions({ patient: pid }),
+      getPatientImagingHistory(pid),
+      getDeliveries({ patient: pid }),
+    ]).then(([c, l, d, a, b, i, m]) => setSources({
+      consultations:   c.status === 'fulfilled' ? c.value.consultations : [],
+      labRequests:     l.status === 'fulfilled' ? l.value.requests.filter((r: LabRequest) => r.status !== 'cancelled') : [],
+      dispensings:     d.status === 'fulfilled' ? d.value.dispensings.filter((x: Dispensing) => x.status === 'completed') : [],
+      // Seuls les séjours terminés sont facturables (le nombre de nuits est alors figé)
+      admissions:      a.status === 'fulfilled' ? a.value.admissions.filter(x => x.status === 'discharged' && (x.roomRef as any)?.dailyRate > 0) : [],
+      interventions:   b.status === 'fulfilled' ? b.value.interventions.filter(x => x.status === 'completed' && x.fee > 0) : [],
+      imagingRequests: i.status === 'fulfilled' ? i.value.filter((x: ImagingRequest) => x.status === 'completed') : [],
+      deliveries:      m.status === 'fulfilled' ? m.value.deliveries.filter(x => x.status === 'completed' && x.fee > 0) : [],
+    })).finally(() => setLoadSrc(false));
   }, [selectedPat]);
 
   const previewSubtotal = useMemo(() => {
@@ -294,10 +409,33 @@ function NewInvoiceModal({
       for (const d of sources.dispensings.filter(d => selDispIds.includes(d._id))) {
         total += d.totalAmount;
       }
+      for (const a of sources.admissions.filter(a => selAdmIds.includes(a._id))) {
+        total += admissionAmount(a);
+      }
+      for (const b of sources.interventions.filter(b => selBlocIds.includes(b._id))) {
+        total += b.fee;
+      }
+      for (const r of sources.imagingRequests.filter(r => selImgIds.includes(r._id))) {
+        total += imagingAmount(r);
+      }
+      for (const d of sources.deliveries.filter(d => selDelivIds.includes(d._id))) {
+        total += d.fee;
+      }
     }
     for (const l of manualLines) total += (l.quantity || 1) * (l.unitPrice || 0);
     return total;
-  }, [sources, selLabIds, selDispIds, manualLines]);
+  }, [sources, selLabIds, selDispIds, selAdmIds, selBlocIds, selImgIds, selDelivIds, manualLines]);
+
+  // Organisme conventionne du patient : sa grille par acte prime sur le taux
+  // du contrat, mais le calcul exact est fait par le serveur a l'enregistrement.
+  const [insurers, setInsurers] = useState<Insurer[]>([]);
+  useEffect(() => {
+    getInsurers({ active: true }).then(r => setInsurers(r.insurers)).catch(() => setInsurers([]));
+  }, []);
+  const patInsurer = useMemo(
+    () => insurers.find(i => i._id === selectedPat?.insurance?.insurer) ?? null,
+    [insurers, selectedPat],
+  );
 
   const insuranceAmount = useMemo(() => {
     if (!applyInsurance || !selectedPat?.insurance?.coverage) return 0;
@@ -315,9 +453,12 @@ function NewInvoiceModal({
 
   const handleCreate = async () => {
     if (!selectedPat) { setError('Sélectionnez un patient.'); return; }
-    if (!selConsId && selLabIds.length === 0 && selDispIds.length === 0 && !manualLines.some(l => l.description.trim())) {
-      setError('Ajoutez au moins un élément à facturer.'); return;
-    }
+    const nothingSelected = !selConsId
+      && selLabIds.length === 0 && selDispIds.length === 0
+      && selAdmIds.length === 0 && selBlocIds.length === 0
+      && selImgIds.length === 0 && selDelivIds.length === 0
+      && !manualLines.some(l => l.description.trim());
+    if (nothingSelected) { setError('Ajoutez au moins un élément à facturer.'); return; }
     setSaving(true); setError('');
     try {
       const extra = manualLines.filter(l => l.description.trim()).map(l => ({
@@ -330,11 +471,16 @@ function NewInvoiceModal({
         consultationId:     selConsId  || undefined,
         labRequestIds:      selLabIds,
         dispensingIds:      selDispIds,
+        admissionIds:       selAdmIds,
+        interventionIds:    selBlocIds,
+        imagingRequestIds:  selImgIds,
+        deliveryIds:        selDelivIds,
         extraLines:         extra,
         discount:           ins ? 0 : (parseFloat(discount) || 0),
         notes:              notes.trim() || undefined,
         insuranceProvider:  ins?.provider,
         insuranceCoverage:  ins?.coverage,
+        insurerId:          ins && selectedPat.insurance?.insurer ? selectedPat.insurance.insurer : undefined,
       });
       onSaved(invoice); onClose();
     } catch (e: any) { setError(e?.response?.data?.message ?? 'Erreur lors de la création.'); setSaving(false); }
@@ -362,7 +508,7 @@ function NewInvoiceModal({
               <div style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 14px', background:'var(--primary-50)', borderRadius:10, border:'1.5px solid var(--primary-200)' }}>
                 <Icon name="user" size={14} color="var(--primary-600)"/>
                 <span style={{ fontSize:13, fontWeight:600, color:'var(--primary-700)', flex:1 }}>{selectedPat.name}</span>
-                <button onClick={() => { setSelectedPat(null); setPatSearch(''); setSources(null); setSelConsId(''); setSelLabIds([]); setSelDispIds([]); setApplyInsurance(false); }}
+                <button onClick={() => { setSelectedPat(null); setPatSearch(''); setSources(null); setSelConsId(''); setSelLabIds([]); setSelDispIds([]); setSelAdmIds([]); setSelBlocIds([]); setSelImgIds([]); setSelDelivIds([]); setApplyInsurance(false); }}
                   style={{ background:'none', border:'none', cursor:'pointer', padding:0 }}>
                   <Icon name="x" size={13} color="var(--primary-500)"/>
                 </button>
@@ -464,9 +610,106 @@ function NewInvoiceModal({
                       </div>
                     )}
 
-                    {sources.consultations.length===0 && sources.labRequests.length===0 && sources.dispensings.length===0 && (
+                    {/* Hospitalisation — séjours clôturés, facturés à la nuit */}
+                    {sources.admissions.length > 0 && (
+                      <div>
+                        <label style={{ fontSize:11, fontWeight:700, color:'#7C3AED', letterSpacing:'0.06em', marginBottom:8, display:'block' }}>SÉJOURS</label>
+                        <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
+                          {sources.admissions.map(a => {
+                            const checked = selAdmIds.includes(a._id);
+                            const n = nights(a);
+                            return (
+                              <label key={a._id} style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', borderRadius:10, border:`1.5px solid ${checked?'#C4B5FD':'var(--neutral-200)'}`, background:checked?'#F5F3FF':'white', cursor:'pointer' }}>
+                                <input type="checkbox" checked={checked} onChange={() => setSelAdmIds(p => checked ? p.filter(x=>x!==a._id) : [...p, a._id])} style={{ accentColor:'#7C3AED' }}/>
+                                <div style={{ flex:1 }}>
+                                  <div style={{ fontSize:12.5, fontWeight:600 }}>{a.room ?? 'Chambre'} — {n} nuit{n>1?'s':''}</div>
+                                  <div style={{ fontSize:11, color:'var(--neutral-400)' }}>{fmtDate(a.admissionDate)} → {a.dischargeDate ? fmtDate(a.dischargeDate) : '—'}</div>
+                                </div>
+                                <span style={{ fontSize:12, fontWeight:700, color:'#6D28D9', whiteSpace:'nowrap' }}>{fmtPrice(admissionAmount(a))}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Bloc opératoire — interventions terminées */}
+                    {sources.interventions.length > 0 && (
+                      <div>
+                        <label style={{ fontSize:11, fontWeight:700, color:'#DB2777', letterSpacing:'0.06em', marginBottom:8, display:'block' }}>INTERVENTIONS</label>
+                        <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
+                          {sources.interventions.map(b => {
+                            const checked = selBlocIds.includes(b._id);
+                            return (
+                              <label key={b._id} style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', borderRadius:10, border:`1.5px solid ${checked?'#FBCFE8':'var(--neutral-200)'}`, background:checked?'#FDF2F8':'white', cursor:'pointer' }}>
+                                <input type="checkbox" checked={checked} onChange={() => setSelBlocIds(p => checked ? p.filter(x=>x!==b._id) : [...p, b._id])} style={{ accentColor:'#DB2777' }}/>
+                                <div style={{ flex:1 }}>
+                                  <div style={{ fontSize:12.5, fontWeight:600 }}>{b.interventionType} ({b.interventionNumber})</div>
+                                  <div style={{ fontSize:11, color:'var(--neutral-400)' }}>{fmtDate(b.scheduledAt)} · Dr {b.surgeon?.user?.firstName} {b.surgeon?.user?.lastName}</div>
+                                </div>
+                                <span style={{ fontSize:12, fontWeight:700, color:'#BE185D', whiteSpace:'nowrap' }}>{fmtPrice(b.fee)}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Imagerie — demandes terminées */}
+                    {sources.imagingRequests.length > 0 && (
+                      <div>
+                        <label style={{ fontSize:11, fontWeight:700, color:'#0891B2', letterSpacing:'0.06em', marginBottom:8, display:'block' }}>IMAGERIE</label>
+                        <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
+                          {sources.imagingRequests.map(r => {
+                            const checked = selImgIds.includes(r._id);
+                            const amount  = imagingAmount(r);
+                            return (
+                              <label key={r._id} style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', borderRadius:10, border:`1.5px solid ${checked?'#A5F3FC':'var(--neutral-200)'}`, background:checked?'#ECFEFF':'white', cursor:'pointer' }}>
+                                <input type="checkbox" checked={checked} onChange={() => setSelImgIds(p => checked ? p.filter(x=>x!==r._id) : [...p, r._id])} style={{ accentColor:'#0891B2' }}/>
+                                <div style={{ flex:1 }}>
+                                  <div style={{ fontSize:12.5, fontWeight:600 }}>{r.requestNumber} — {r.exams?.length ?? 0} examen{(r.exams?.length ?? 0)>1?'s':''}</div>
+                                  <div style={{ fontSize:11, color:'var(--neutral-400)' }}>{(r.exams ?? []).map(e => (e.examType as any)?.name).filter(Boolean).slice(0,3).join(', ')}</div>
+                                </div>
+                                {amount > 0
+                                  ? <span style={{ fontSize:12, fontWeight:700, color:'#0E7490', whiteSpace:'nowrap' }}>{fmtPrice(amount)}</span>
+                                  : <span style={{ fontSize:10, color:'var(--warning-600)', fontStyle:'italic' }}>tarif non défini</span>}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Maternité — accouchements terminés */}
+                    {sources.deliveries.length > 0 && (
+                      <div>
+                        <label style={{ fontSize:11, fontWeight:700, color:'#D97706', letterSpacing:'0.06em', marginBottom:8, display:'block' }}>ACCOUCHEMENTS</label>
+                        <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
+                          {sources.deliveries.map(d => {
+                            const checked = selDelivIds.includes(d._id);
+                            return (
+                              <label key={d._id} style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', borderRadius:10, border:`1.5px solid ${checked?'#FDE68A':'var(--neutral-200)'}`, background:checked?'#FFFBEB':'white', cursor:'pointer' }}>
+                                <input type="checkbox" checked={checked} onChange={() => setSelDelivIds(p => checked ? p.filter(x=>x!==d._id) : [...p, d._id])} style={{ accentColor:'#D97706' }}/>
+                                <div style={{ flex:1 }}>
+                                  <div style={{ fontSize:12.5, fontWeight:600 }}>{d.deliveryNumber} — {DELIVERY_TYPE_LABEL[d.deliveryType] ?? d.deliveryType}</div>
+                                  <div style={{ fontSize:11, color:'var(--neutral-400)' }}>{fmtDate(d.deliveryDate)}</div>
+                                </div>
+                                <span style={{ fontSize:12, fontWeight:700, color:'#B45309', whiteSpace:'nowrap' }}>{fmtPrice(d.fee)}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {sources.consultations.length===0 && sources.labRequests.length===0 && sources.dispensings.length===0
+                      && sources.admissions.length===0 && sources.interventions.length===0
+                      && sources.imagingRequests.length===0 && sources.deliveries.length===0 && (
                       <div style={{ padding:'16px 20px', background:'var(--neutral-50)', borderRadius:10, color:'var(--neutral-500)', fontSize:13, textAlign:'center' }}>
-                        Aucune consultation, analyse ou dispensation disponible pour ce patient.
+                        Aucun acte facturable disponible pour ce patient.
+                        <div style={{ fontSize:11.5, marginTop:6, color:'var(--neutral-400)' }}>
+                          Les séjours, interventions et accouchements ne sont facturables qu'une fois terminés et tarifés.
+                        </div>
                       </div>
                     )}
                   </>
@@ -518,6 +761,12 @@ function NewInvoiceModal({
                       <input type="checkbox" checked={applyInsurance} onChange={e => { setApplyInsurance(e.target.checked); if (e.target.checked) setDiscount(''); }} style={{ accentColor:'#2563eb', width:14, height:14 }}/>
                       <span style={{ fontSize:12, fontWeight:600, color:'#1d4ed8' }}>Appliquer la prise en charge</span>
                     </label>
+                    {applyInsurance && (patInsurer?.rules?.length ?? 0) > 0 && (
+                      <div style={{ marginTop:8, fontSize:10.5, color:'#1d4ed8' }}>
+                        Grille conventionnée ({patInsurer!.rules.length} règle{patInsurer!.rules.length > 1 ? 's' : ''} par acte) :
+                        le montant définitif est calculé à l'enregistrement.
+                      </div>
+                    )}
                     {applyInsurance && previewSubtotal > 0 && (
                       <div style={{ marginTop:8, padding:'6px 8px', background:'#dbeafe', borderRadius:7, fontSize:11, color:'#1e40af', display:'flex', flexDirection:'column', gap:2 }}>
                         <div style={{ display:'flex', justifyContent:'space-between' }}>
@@ -536,7 +785,7 @@ function NewInvoiceModal({
                 {/* Remise */}
                 {!applyInsurance && (
                   <div>
-                    <label style={{ fontSize:11, fontWeight:700, color:'var(--neutral-500)', letterSpacing:'0.06em', marginBottom:6, display:'block' }}>REMISE (XOF)</label>
+                    <label style={{ fontSize:11, fontWeight:700, color:'var(--neutral-500)', letterSpacing:'0.06em', marginBottom:6, display:'block' }}>REMISE ({cur})</label>
                     <input type="number" min={0} value={discount} onChange={e => setDiscount(e.target.value)} placeholder="0" style={inputSt}/>
                   </div>
                 )}
@@ -564,7 +813,7 @@ function NewInvoiceModal({
         {error && <div style={{ margin:'0 24px', padding:'10px 14px', background:'var(--danger-50)', color:'var(--danger-700)', borderRadius:8, fontSize:13 }}>{error}</div>}
         <div style={{ padding:'16px 24px', borderTop:'1px solid var(--neutral-100)', display:'flex', justifyContent:'flex-end', gap:10 }}>
           <Button variant="secondary" size="md" onClick={onClose}>Annuler</Button>
-          <Button variant="primary" size="md" loading={saving} onClick={handleCreate} disabled={!selectedPat} iconLeft="file-text">
+          <Button variant="primary" size="md" loading={saving} onClick={handleCreate} disabled={!selectedPat} icon="file-text">
             Créer le brouillon
           </Button>
         </div>
@@ -584,7 +833,10 @@ function InvoiceCard({ invoice, expanded, onToggle, onEdit, onPay, onSend, onCan
   onCancel: () => void;
   isAdmin:  boolean;
 }) {
+  const { fmtDate } = useDateFormatter();
   const [downloading, setDownloading] = useState(false);
+  const cur      = useCurrencySymbol();
+  const fmtPrice = (n: number) => new Intl.NumberFormat('fr-FR').format(n) + ' ' + cur;
   const handleDownload = async () => {
     setDownloading(true);
     try { await downloadInvoicePdf(invoice._id, invoice.invoiceNumber); }
@@ -618,6 +870,11 @@ function InvoiceCard({ invoice, expanded, onToggle, onEdit, onPay, onSend, onCan
         <div style={{ flex:'0 0 auto', textAlign:'right' }}>
           <div style={{ fontSize:16, fontWeight:800, color:'var(--neutral-900)' }}>{fmtPrice(invoice.totalAmount)}</div>
           {invoice.discount > 0 && <div style={{ fontSize:11, color:'var(--success-600)' }}>−{fmtPrice(invoice.discount)} remise</div>}
+          {invoice.status === 'partial' && (
+            <div style={{ fontSize:11, color:'var(--warning-700)', fontWeight:700 }}>
+              reste {fmtPrice(invoice.totalAmount - (invoice.amountPaid ?? 0))}
+            </div>
+          )}
         </div>
         <Icon name={expanded?'chevron-up':'chevron-down'} size={14} color="var(--neutral-400)"/>
       </button>
@@ -663,11 +920,19 @@ function InvoiceCard({ invoice, expanded, onToggle, onEdit, onPay, onSend, onCan
                   } -{fmtPrice(invoice.discount)}
                 </span>
               )}
-              {invoice.paymentMethod && (
+              {invoice.paymentMethod && invoice.status === 'paid' && (
                 <span style={{ display:'flex', alignItems:'center', gap:4 }}>
                   <Icon name="check-circle" size={12} color="var(--success-500)"/>
                   Payée via {PAYMENT_LABEL[invoice.paymentMethod]}{invoice.paidAt ? ` • ${fmtDate(invoice.paidAt)}` : ''}
                 </span>
+              )}
+              {invoice.status === 'partial' && (
+                <>
+                  <span style={{ color:'var(--success-600)' }}>Encaissé : {fmtPrice(invoice.amountPaid ?? 0)}</span>
+                  <span style={{ color:'var(--warning-700)', fontWeight:700 }}>
+                    Reste à payer : {fmtPrice(invoice.totalAmount - (invoice.amountPaid ?? 0))}
+                  </span>
+                </>
               )}
               {invoice.sentAt && !invoice.paidAt && (
                 <span style={{ display:'flex', alignItems:'center', gap:4 }}>
@@ -718,6 +983,9 @@ function InvoiceCard({ invoice, expanded, onToggle, onEdit, onPay, onSend, onCan
 
 export default function Facturation() {
   const { user } = useAuth();
+  const { fmtDate } = useDateFormatter();
+  const cur      = useCurrencySymbol();
+  const fmtPrice = (n: number) => new Intl.NumberFormat('fr-FR').format(n) + ' ' + cur;
   const location = useLocation();
   const autoFill = (location.state as any)?.invoiceFor as { patientId: string; patientName: string; consultationId?: string } | undefined;
 
@@ -736,7 +1004,7 @@ export default function Facturation() {
   const [showNew,      setShowNew]      = useState(false);
   const [editInvoice,  setEditInvoice]  = useState<Invoice | null>(null);
   const [payInvoice,   setPayInvoice]   = useState<Invoice | null>(null);
-  const [actionId,     setActionId]     = useState<string | null>(null);
+  const [,             setActionId]     = useState<string | null>(null);
   const [actionError,  setActionError]  = useState('');
   const [exporting,    setExporting]    = useState(false);
 
@@ -767,7 +1035,7 @@ export default function Facturation() {
       setShowNew(true);
       window.history.replaceState({}, '');
     }
-  }, []);
+  }, [autoFill]);
 
   const handleExportInvoices = async () => {
     setExporting(true);
@@ -780,7 +1048,7 @@ export default function Facturation() {
       const METHOD_FR: Record<string, string> = { cash: 'Espèces', card: 'Carte', mobile_money: 'Mobile Money', insurance: 'Assurance', bank_transfer: 'Virement' };
       exportCSV(csvFilename('factures'), [
         'N° Facture', 'Patient', 'Date création', 'Statut',
-        'Mode de paiement', 'Sous-total (FCFA)', 'Réduction (FCFA)', 'Total (FCFA)',
+        'Mode de paiement', `Sous-total (${cur})`, `Réduction (${cur})`, `Total (${cur})`,
         'Assureur', 'Couverture %', 'Date paiement',
       ], r.invoices.map((inv: Invoice) => {
         const p = inv.patient as any;
@@ -788,7 +1056,7 @@ export default function Facturation() {
         return [
           inv.invoiceNumber,
           patName,
-          new Date(inv.createdAt).toLocaleDateString('fr-FR'),
+          fmtDate(inv.createdAt),
           STATUS_FR[inv.status] ?? inv.status,
           inv.paymentMethod ? (METHOD_FR[inv.paymentMethod] ?? inv.paymentMethod) : '',
           inv.subtotal ?? '',
@@ -796,7 +1064,7 @@ export default function Facturation() {
           inv.totalAmount,
           inv.insuranceProvider ?? '',
           inv.insuranceCoverage ?? '',
-          inv.paidAt ? new Date(inv.paidAt).toLocaleDateString('fr-FR') : '',
+          inv.paidAt ? fmtDate(inv.paidAt) : '',
         ];
       }));
     } catch { /* silent */ }

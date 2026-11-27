@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Badge, Avatar, Button, Card } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
+import { useDateFormatter } from '../context/SettingsContext';
 import {
   fetchWeekAppointments, sendTeleconsultEmail, fetchJitsiToken, fetchPatientJitsiUrl,
   type AgendaAppointment,
@@ -60,15 +61,14 @@ function TeleconsultCard({
   onSendLink: () => void;
   showDate?:  boolean;
 }) {
+  const { fmtDate } = useDateFormatter();
   const pat     = appt.patient;
   const doc     = appt.doctor;
   const patName = `${pat.user.firstName} ${pat.user.lastName}`;
   const drName  = `Dr. ${doc.user.firstName} ${doc.user.lastName}`;
   const age     = calcAge(pat.dateOfBirth);
   const apptTime = appt.startTime;
-  const apptDateLabel = showDate
-    ? new Date(appt.date).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })
-    : null;
+  const apptDateLabel = showDate ? fmtDate(appt.date) : null;
   const isActive  = ['pending', 'confirmed'].includes(appt.status);
   const isDone    = ['completed', 'cancelled', 'no-show'].includes(appt.status);
 
@@ -218,7 +218,8 @@ function CallView({
   const pat          = appt.patient;
   const age          = calcAge(pat.dateOfBirth);
   const patName      = `${pat.user.firstName} ${pat.user.lastName}`;
-  const [elapsed, setElapsed] = useState(0);
+  const [elapsed, setElapsed]       = useState(0);
+  const [jitsiError, setJitsiError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const apiRef       = useRef<any>(null);
   // Valeurs résolues par le serveur (évite toute dépendance sur les env vars Vite)
@@ -288,11 +289,16 @@ function CallView({
       })
       .catch(err => {
         console.warn('[Jitsi] JWT introuvable :', err);
-        if (!JAAS_APP_ID) {
-          loadScript(
-            `https://${JITSI_DOMAIN}/external_api.js`,
-            () => initApi(JITSI_DOMAIN, jitsiRoomSuffix(appt._id)),
-          );
+        if (unmounted) return;
+        if (JAAS_APP_ID) {
+          // JaaS configuré mais JWT non disponible — tenter sans auth (mode dégradé)
+          loadScript(jaasApiUrl, () => initApi(JITSI_DOMAIN, jitsiRoom(appt._id)));
+        } else if (JITSI_DOMAIN !== '8x8.vc') {
+          // Domaine Jitsi auto-hébergé configuré — tenter sans JWT
+          loadScript(`https://${JITSI_DOMAIN}/external_api.js`, () => initApi(JITSI_DOMAIN, jitsiRoomSuffix(appt._id)));
+        } else {
+          // Aucune configuration Jitsi valide — afficher un message clair
+          setJitsiError('La téléconsultation vidéo n\'est pas configurée. Configurez VITE_JAAS_APP_ID ou VITE_JITSI_DOMAIN dans votre fichier .env et redémarrez le serveur.');
         }
       });
 
@@ -335,7 +341,25 @@ function CallView({
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
 
         {/* Container Jitsi External API */}
-        <div ref={containerRef} style={{ flex: 1, background: '#0d0d0d', minWidth: 0 }} />
+        {jitsiError ? (
+          <div style={{ flex: 1, background: '#0d0d0d', minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 48px' }}>
+            <div style={{ textAlign: 'center', maxWidth: 480 }}>
+              <div style={{ width: 64, height: 64, borderRadius: 16, background: 'rgba(239,68,68,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px' }}>
+                <Icon name="video-off" size={28} color="#f87171"/>
+              </div>
+              <h3 style={{ margin: '0 0 10px', fontSize: 17, fontWeight: 700, color: 'white' }}>Vidéo non disponible</h3>
+              <p style={{ margin: '0 0 20px', fontSize: 13, color: 'rgba(255,255,255,0.55)', lineHeight: 1.65 }}>{jitsiError}</p>
+              <button
+                onClick={() => window.open(`https://${callDomainRef.current}/${callRoomRef.current}`, '_blank')}
+                style={{ padding: '8px 18px', borderRadius: 8, background: 'rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.8)', border: '1px solid rgba(255,255,255,0.15)', cursor: 'pointer', fontSize: 13 }}
+              >
+                Ouvrir dans un nouvel onglet
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div ref={containerRef} style={{ flex: 1, background: '#0d0d0d', minWidth: 0 }} />
+        )}
 
         {/* Panneau droit — résumé patient + formulaire inline */}
         <div style={{ width: 400, borderLeft: '1px solid var(--neutral-100)', display: 'flex', flexDirection: 'column', overflow: 'hidden', flexShrink: 0, background: 'white' }}>
@@ -390,6 +414,7 @@ type PageMode = 'list' | 'call';
 type StatusFilter = 'all' | 'upcoming' | 'done';
 
 export default function Teleconsult() {
+  const { fmtDate } = useDateFormatter();
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const autoApptId     = searchParams.get('appt');
@@ -474,7 +499,7 @@ export default function Teleconsult() {
     await sendTeleconsultEmail(appt._id);
   };
 
-  const dayLabel = dayOffset === 0 ? "Aujourd'hui" : dayOffset === 1 ? 'Demain' : dayOffset === -1 ? 'Hier' : targetDate.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const dayLabel = dayOffset === 0 ? "Aujourd'hui" : dayOffset === 1 ? 'Demain' : dayOffset === -1 ? 'Hier' : fmtDate(targetDate);
 
   // ── Mode appel ──
   if (mode === 'call' && activeAppt) {
@@ -526,7 +551,7 @@ export default function Teleconsult() {
               {dayLabel}
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--neutral-400)' }}>
-              {targetDate.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}
+              {fmtDate(targetDate)}
             </div>
           </div>
           <button onClick={() => setDayOffset(d => d + 1)} style={{ width: 28, height: 28, borderRadius: 7, background: 'var(--neutral-50)', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>

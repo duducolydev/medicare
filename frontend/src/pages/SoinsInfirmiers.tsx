@@ -3,6 +3,7 @@ import { Badge, Button, Avatar } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
 import { confirmDelete } from '../lib/confirm';
+import { useDateFormatter } from '../context/SettingsContext';
 import { getDepartments, type DepartmentItem } from '../services/emergency';
 import {
   getNursingStats, getActiveAdmissionsForNursing,
@@ -31,13 +32,6 @@ const TASK_STATUS_LABEL: Record<CareTaskStatus, string> = { planifie: 'Planifié
 const TASK_STATUS_TONE: Record<CareTaskStatus, 'info'|'success'|'danger'|'neutral'> = { planifie: 'info', fait: 'success', manque: 'danger', annule: 'neutral' };
 
 const PRIORITY_LABEL: Record<TransmissionPriority, string> = { normale: 'Normale', urgente: 'Urgente' };
-
-function fmtDate(d: string | Date, withTime = true) {
-  const dt = typeof d === 'string' ? new Date(d) : d;
-  const date = dt.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
-  if (!withTime) return date;
-  return `${date} · ${dt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
-}
 
 function timeAgo(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
@@ -341,6 +335,7 @@ function PatientCareModal({ patient, canEdit, isStaffOrAdmin, currentUserId, isA
   patient: NursingPatient; canEdit: boolean; isStaffOrAdmin: boolean; currentUserId: string; isAdmin: boolean;
   onClose: () => void; onChanged: () => void;
 }) {
+  const { fmtDate, fmtDateTime } = useDateFormatter();
   const admission = patient.admission;
   const [subTab, setSubTab] = useState<'constantes'|'soins'|'transmissions'>('constantes');
   const [vitals,        setVitals]        = useState<VitalSign[]>([]);
@@ -384,7 +379,7 @@ function PatientCareModal({ patient, canEdit, isStaffOrAdmin, currentUserId, isA
       footer={<Button variant="secondary" size="md" onClick={onClose}>Fermer</Button>}
     >
       <div style={{ padding: '10px 14px', background: 'var(--neutral-50)', borderRadius: 10, fontSize: 12.5, color: 'var(--neutral-600)' }}>
-        {admission.motif} · Entré le {fmtDate(admission.admissionDate, false)}
+        {admission.motif} · Entré le {fmtDate(admission.admissionDate)}
       </div>
 
       <div style={{ display: 'flex', gap: 4, borderBottom: '1.5px solid var(--neutral-100)' }}>
@@ -417,7 +412,7 @@ function PatientCareModal({ patient, canEdit, isStaffOrAdmin, currentUserId, isA
               {vitals.length === 0 ? <EmptyHint icon="heart" text="Aucun relevé de constantes"/> : vitals.map(v => (
                 <div key={v._id} style={{ padding: '12px 14px', background: 'white', border: '1px solid var(--neutral-100)', borderRadius: 12 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-                    <span style={{ fontSize: 12, color: 'var(--neutral-500)' }}>{fmtDate(v.recordedAt)}</span>
+                    <span style={{ fontSize: 12, color: 'var(--neutral-500)' }}>{fmtDateTime(v.recordedAt)}</span>
                     <span style={{ fontSize: 11.5, color: 'var(--neutral-400)' }}>{v.recordedBy?.firstName} {v.recordedBy?.lastName}</span>
                   </div>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -445,7 +440,7 @@ function PatientCareModal({ patient, canEdit, isStaffOrAdmin, currentUserId, isA
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 13.5, fontWeight: 700 }}>{t.label}</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--neutral-400)' }}>{TASK_TYPE_LABEL[t.type]} · {fmtDate(t.scheduledAt)}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--neutral-400)' }}>{TASK_TYPE_LABEL[t.type]} · {fmtDateTime(t.scheduledAt)}</div>
                   </div>
                   <Badge tone={TASK_STATUS_TONE[t.status]} size="xs">{TASK_STATUS_LABEL[t.status]}</Badge>
                   {(canEdit || isStaffOrAdmin) && (
@@ -537,6 +532,7 @@ function PatientRow({ p, onOpen }: { p: NursingPatient; onOpen: () => void }) {
 
 export default function SoinsInfirmiers() {
   const { user } = useAuth();
+  const { fmtDateTime } = useDateFormatter();
   const canManage     = ['admin', 'staff', 'doctor'].includes(user?.role ?? '');
   const isAdmin        = user?.role === 'admin';
   const isStaffOrAdmin = ['admin', 'staff'].includes(user?.role ?? '');
@@ -736,7 +732,7 @@ export default function SoinsInfirmiers() {
                         </td>
                         <td style={{ padding: '10px 14px' }}><Badge tone="neutral" size="xs">{TASK_TYPE_LABEL[t.type]}</Badge></td>
                         <td style={{ padding: '10px 14px', fontSize: 13 }}>{t.label}</td>
-                        <td style={{ padding: '10px 14px', fontSize: 12, color: 'var(--neutral-500)', whiteSpace: 'nowrap' }}>{fmtDate(t.scheduledAt)}</td>
+                        <td style={{ padding: '10px 14px', fontSize: 12, color: 'var(--neutral-500)', whiteSpace: 'nowrap' }}>{fmtDateTime(t.scheduledAt)}</td>
                         <td style={{ padding: '10px 14px' }}><Badge tone={TASK_STATUS_TONE[t.status]} size="xs">{TASK_STATUS_LABEL[t.status]}</Badge></td>
                         <td style={{ padding: '10px 14px' }}>
                           {(rowCanEdit || isStaffOrAdmin) && (

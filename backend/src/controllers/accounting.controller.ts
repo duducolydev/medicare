@@ -1,19 +1,20 @@
 import { Request, Response, NextFunction } from 'express';
+import { nextSequence, maxExistingSeq } from '../models/counter.model';
 import { AccountingTransaction } from '../models/accountingTransaction.model';
 import { AppError }              from '../middlewares/error.middleware';
 
 const POP = [
   { path: 'createdBy',   select: 'firstName lastName' },
   { path: 'validatedBy', select: 'firstName lastName' },
-  { path: 'patient',     select: 'patientNumber user',  populate: { path: 'user', select: 'firstName lastName' } },
+  { path: 'patient',     select: 'patientId user',  populate: { path: 'user', select: 'firstName lastName' } },
   { path: 'doctor',      select: 'specialty user',       populate: { path: 'user', select: 'firstName lastName' } },
   { path: 'department',  select: 'name code' },
 ];
 
 async function nextNumber(): Promise<string> {
-  const year  = new Date().getFullYear();
-  const count = await AccountingTransaction.countDocuments();
-  return `TRX-${year}-${String(count + 1).padStart(4, '0')}`;
+  const year   = new Date().getFullYear();
+  const prefix = `TRX-${year}-`;
+  return nextSequence('accounting:' + year, prefix, 4, () => maxExistingSeq(AccountingTransaction, 'transactionNumber', prefix));
 }
 
 // GET /accounting/stats
@@ -67,7 +68,8 @@ export const getSummary = async (_req: Request, res: Response, next: NextFunctio
 // GET /accounting/transactions
 export const getTransactions = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { type, status, category, dateFrom, dateTo, patient, doctor, department, paymentMethod } = req.query;
+    const { type, status, category, dateFrom, dateTo, patient, doctor, department, paymentMethod,
+            page = '1', limit = '50' } = req.query;
     const filter: Record<string, unknown> = {};
     if (type)          filter.type          = type;
     if (status)        filter.status        = status;
@@ -82,9 +84,14 @@ export const getTransactions = async (req: Request, res: Response, next: NextFun
       if (dateTo)   dateFilter.$lte = new Date(dateTo as string);
       filter.date = dateFilter;
     }
-    const transactions = await AccountingTransaction.find(filter)
-      .populate(POP as never).sort({ date: -1 }).limit(500);
-    res.json({ transactions });
+    const pageNum  = Math.max(1, Number(page));
+    const limitNum = Math.min(200, Math.max(1, Number(limit)));
+    const skip     = (pageNum - 1) * limitNum;
+    const [transactions, total] = await Promise.all([
+      AccountingTransaction.find(filter).populate(POP as never).sort({ date: -1 }).skip(skip).limit(limitNum),
+      AccountingTransaction.countDocuments(filter),
+    ]);
+    res.json({ transactions, total, page: pageNum, totalPages: Math.ceil(total / limitNum) });
   } catch (err) { next(err); }
 };
 
@@ -101,6 +108,20 @@ export const createTransaction = async (req: Request, res: Response, next: NextF
 // PATCH /accounting/transactions/:id
 export const updateTransaction = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
+    // Une écriture générée par un autre module reflète une pièce (facture, bon de
+    // commande) : la modifier à la main désynchroniserait les deux. Seules les
+    // notes restent libres.
+    const current = await AccountingTransaction.findById(req.params.id).select('sourceModule reference');
+    if (current?.sourceModule) {
+      const onlyNotes = Object.keys(req.body).every(k => k === 'notes');
+      if (!onlyNotes) {
+        throw new AppError(
+          `Écriture générée automatiquement depuis la pièce ${current.reference}. Modifiez la pièce d'origine ; seules les notes sont modifiables ici.`,
+          400,
+        );
+      }
+    }
+
     const allowed = ['status','category','description','amount','date','paymentMethod','reference','notes','type','patient','doctor','department'];
     const update: Record<string, unknown> = {};
     allowed.forEach(k => { if (req.body[k] !== undefined) update[k] = req.body[k]; });

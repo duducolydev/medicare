@@ -14,12 +14,15 @@ interface Role {
   isSystem: boolean; description?: string; permissions: Permission[];
 }
 
-const MODULES = [
+// `note` : droit qui n'ouvre pas de page à lui seul mais donne accès à un
+// module existant. Affiché tel quel pour éviter de promettre un écran absent.
+const MODULES: { id: string; label: string; group: string; note?: string }[] = [
   { id: 'dashboard',       label: 'Tableau de bord',    group: 'Clinique'   },
   { id: 'patients',        label: 'Patients (DPE)',      group: 'Clinique'   },
   { id: 'agenda',          label: 'Agenda & RDV',        group: 'Clinique'   },
   { id: 'consultations',   label: 'Consultations',       group: 'Clinique'   },
   { id: 'teleconsultation',label: 'Téléconsultation',    group: 'Clinique'   },
+  { id: 'admissions',      label: 'Bureau des entrées',  group: 'Clinique', note: "dossiers d'admission et acomptes" },
   { id: 'hospitalisation', label: 'Hospitalisation',     group: 'Clinique'   },
   { id: 'urgences',        label: 'Urgences',            group: 'Clinique'   },
   { id: 'pharmacie',       label: 'Pharmacie & Stock',   group: 'Paramédical'},
@@ -27,13 +30,22 @@ const MODULES = [
   { id: 'imagerie',        label: 'Imagerie médicale',   group: 'Paramédical'},
   { id: 'soins',           label: 'Soins infirmiers',    group: 'Paramédical'},
   { id: 'facturation',     label: 'Facturation',         group: 'Administratif'},
-  { id: 'paiements',       label: 'Paiements',           group: 'Administratif'},
-  { id: 'assurances',      label: 'Assurances',          group: 'Administratif'},
+  { id: 'paiements',       label: 'Caisse & Paiements',  group: 'Administratif', note: 'encaissements, reçus et clôture de caisse' },
+  { id: 'assurances',      label: 'Assurances',          group: 'Administratif', note: 'conventions, tiers payant et bordereaux'  },
   { id: 'approvisionnement', label: 'Approvisionnement', group: 'Administratif'},
+  { id: 'bloc',            label: 'Bloc opératoire',     group: 'Hospitalisation'},
+  { id: 'maternite',       label: 'Maternité',           group: 'Hospitalisation'},
+  { id: 'morgue',          label: 'Morgue',              group: 'Hospitalisation'},
+  { id: 'comptabilite',    label: 'Comptabilité',        group: 'Administratif'},
   { id: 'personnel',       label: 'Personnel RH',        group: 'RH'         },
   { id: 'planning',        label: 'Planning & Gardes',   group: 'RH'         },
+  { id: 'conges',          label: 'Congés & Absences',   group: 'RH'         },
+  { id: 'qualite',         label: 'Qualité & Incidents', group: 'Analytique' },
+  { id: 'equipements',     label: 'Équipements',         group: 'Logistique' },
+  { id: 'transport',       label: 'Transport',           group: 'Logistique' },
+  { id: 'messagerie',      label: 'Messagerie interne',  group: 'Logistique' },
   { id: 'analytique',      label: 'Analytique',          group: 'Analytique' },
-  { id: 'rapports',        label: 'Rapports',            group: 'Analytique' },
+  { id: 'rapports',          label: 'Rapports',            group: 'Analytique', note: 'états périodiques archivés' },
   { id: 'settings',        label: 'Paramètres',          group: 'Système'    },
   { id: 'users',           label: 'Utilisateurs',        group: 'Système'    },
 ];
@@ -421,6 +433,11 @@ export default function TabRoles() {
                                   style={{ width: 15, height: 15, cursor: 'pointer', accentColor: '#1E40AF' }}
                                 />
                                 {mod.label}
+                                {mod.note && (
+                                  <span style={{ fontSize: 11.5, fontWeight: 400, color: 'var(--neutral-400)' }}>
+                                    · {mod.note}
+                                  </span>
+                                )}
                               </label>
                             </td>
                             {ACTIONS.map(a => (

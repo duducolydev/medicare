@@ -5,20 +5,26 @@ import {
   getVehicles, createVehicle, updateVehicle, deleteVehicle, getDrivers,
 } from '../controllers/transport.controller';
 
+import { validate } from '../middlewares/validate.middleware';
+import {
+  createTransportRequestSchema, updateTransportRequestSchema,
+  createVehicleSchema, updateVehicleSchema,
+} from '../validators/logistics.validators';
+
 const router = Router();
 router.use(authenticate);
 
-router.get('/stats',           authorize('admin','staff'), getStats);
-router.get('/requests',        authorize('admin','staff'), getRequests);
-router.post('/requests',       authorize('admin','staff'), createRequest);
-router.patch('/requests/:id',  authorize('admin','staff'), updateRequest);
+router.get('/stats',           authorize('admin','staff','doctor'), getStats);
+router.get('/requests',        authorize('admin','staff','doctor'), getRequests);
+router.post('/requests',       authorize('admin','staff','doctor'), validate({ body: createTransportRequestSchema }), createRequest);
+router.patch('/requests/:id',  authorize('admin','staff','doctor'), validate({ body: updateTransportRequestSchema }), updateRequest);
 router.delete('/requests/:id', authorize('admin'),         deleteRequest);
 
-router.get('/vehicles',        authorize('admin','staff'), getVehicles);
-router.post('/vehicles',       authorize('admin'),         createVehicle);
-router.patch('/vehicles/:id',  authorize('admin'),         updateVehicle);
+router.get('/vehicles',        authorize('admin','staff','doctor'), getVehicles);
+router.post('/vehicles',       authorize('admin'),         validate({ body: createVehicleSchema }), createVehicle);
+router.patch('/vehicles/:id',  authorize('admin'),         validate({ body: updateVehicleSchema }), updateVehicle);
 router.delete('/vehicles/:id', authorize('admin'),         deleteVehicle);
 
-router.get('/drivers',         authorize('admin','staff'), getDrivers);
+router.get('/drivers',         authorize('admin','staff','doctor'), getDrivers);
 
 export default router;

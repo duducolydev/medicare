@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Badge, Button, Card } from '../components/ui';
+import { Badge, Button } from '../components/ui';
 import Icon from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
-import { useSettings } from '../context/SettingsContext';
+import { usePermissions } from '../hooks/usePermissions';
+import { useSettings, useDateFormatter } from '../context/SettingsContext';
 import {
-  getBodies, admitBody, releaseBody, transferBody, getStats,
+  getBodies, admitBody, releaseBody, transferBody, getStats, getPendingDeaths,
   type MorgueBody, type BodyStatus, type DeathCircumstance, type MorgueStats,
+  type PendingDeath,
 } from '../services/morgue';
 import { api } from '../services/api';
 import type { Doctor } from '../types';
@@ -19,9 +21,6 @@ const STATUS_LABEL: Record<BodyStatus, string> = {
 };
 const STATUS_TONE: Record<BodyStatus, string> = {
   admitted: 'warning', released: 'success', transferred: 'info',
-};
-const STATUS_ICON: Record<BodyStatus, string> = {
-  admitted: 'home', released: 'check-circle', transferred: 'arrow-right',
 };
 
 const CIRCUMSTANCE_LABEL: Record<DeathCircumstance, string> = {
@@ -40,12 +39,6 @@ function age(dob?: string): string {
   if (!dob) return '—';
   const y = new Date().getFullYear() - new Date(dob).getFullYear();
   return `${y} ans`;
-}
-function fmtDate(d: string | Date): string {
-  return new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
-}
-function fmtShort(d: string | Date): string {
-  return new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 function daysIn(admittedAt: string): number {
   return Math.floor((Date.now() - new Date(admittedAt).getTime()) / 86400000);
@@ -71,25 +64,31 @@ function StatCard({ label, value, icon, color, sub }: { label: string; value: nu
 // ── Modale Admission ──────────────────────────────────────────────────────────
 
 function AdmitModal({
-  doctors, onClose, onAdmitted,
+  doctors, prefill, onClose, onAdmitted,
 }: {
   doctors: Doctor[];
+  /** Décès déclaré aux urgences : les champs connus sont préremplis. */
+  prefill?: PendingDeath | null;
   onClose: () => void;
-  onAdmitted: (b: MorgueBody) => void;
+  onAdmitted: (b: MorgueBody, fromEmergency?: string) => void;
 }) {
-  const [lastName, setLastName]   = useState('');
-  const [firstName, setFirstName] = useState('');
-  const [gender, setGender]       = useState<'M'|'F'|'unknown'>('unknown');
-  const [dob, setDob]             = useState('');
-  const [dod, setDod]             = useState('');
+  const parts = (prefill?.patientName ?? '').trim().split(/\s+/).filter(Boolean);
+  const [lastName, setLastName]   = useState(prefill?.linkedPatient?.user.lastName  ?? parts.slice(1).join(' ') ?? '');
+  const [firstName, setFirstName] = useState(prefill?.linkedPatient?.user.firstName ?? parts[0] ?? '');
+  const [gender, setGender]       = useState<'M'|'F'|'unknown'>(prefill?.patientGender ?? 'unknown');
+  const [dob, setDob]             = useState(prefill?.linkedPatient?.dateOfBirth?.slice(0, 10) ?? '');
+  const [dod, setDod]             = useState((prefill?.dischargedAt ?? '').slice(0, 10));
   const [circumstance, setCircumstance] = useState<DeathCircumstance>('natural');
-  const [causeOfDeath, setCauseOfDeath] = useState('');
+  const [causeOfDeath, setCauseOfDeath] = useState(prefill?.diagnosisRetenu ?? '');
   const [slot, setSlot]           = useState('');
   const [doctorId, setDoctorId]   = useState('');
   const [certNumber, setCertNumber] = useState('');
-  const [notes, setNotes]         = useState('');
+  const [notes, setNotes]         = useState(
+    prefill ? `Décès prononcé aux urgences · Motif d'admission : ${prefill.motif}` : ''
+  );
   const [loading, setLoading]     = useState(false);
   const [error, setError]         = useState('');
+  const { fmtDateTime } = useDateFormatter();
 
   const submit = async () => {
     if (!lastName || !firstName || !dod || !slot) { setError('Nom, prénom, date de décès et emplacement sont requis.'); return; }
@@ -104,8 +103,10 @@ function AdmitModal({
         doctorDeclarantId:      doctorId || undefined,
         deathCertificateNumber: certNumber || undefined,
         notes: notes || undefined,
+        patientId:   prefill?.linkedPatient?._id,
+        emergencyId: prefill?._id,
       });
-      onAdmitted(b);
+      onAdmitted(b, prefill?._id);
       onClose();
     } catch (e: unknown) {
       setError((e as { response?: { data?: { message?: string } } })?.response?.data?.message ?? 'Erreur');
@@ -125,6 +126,15 @@ function AdmitModal({
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', padding: '20px 26px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {prefill && (
+            <div style={{ padding: '11px 14px', borderRadius: 9, background: 'var(--primary-50)', border: '1px solid var(--primary-100)', fontSize: 12.5, color: 'var(--primary-800)', lineHeight: 1.5 }}>
+              Décès prononcé aux urgences le {fmtDateTime(prefill.dischargedAt ?? prefill.arrivalTime)}.
+              {prefill.linkedPatient
+                ? ` Le dossier ${prefill.linkedPatient.patientId ?? ''} sera rattaché et marqué décédé.`
+                : ' Aucun dossier patient lié.'}
+            </div>
+          )}
+
           {/* Identité */}
           <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--neutral-500)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Identité</div>
 
@@ -412,6 +422,7 @@ function BodyCard({
   isAdmin:  boolean;
   onUpdate: (b: MorgueBody) => void;
 }) {
+  const { fmtDate, fmtDate: fmtShort } = useDateFormatter();
   const [expanded, setExpanded]   = useState(false);
   const [releaseMode, setReleaseMode] = useState<'release' | 'transfer' | null>(null);
   const { settings } = useSettings();
@@ -532,7 +543,10 @@ function BodyCard({
 
 export default function Morgue() {
   const { user } = useAuth();
-  const isAdmin  = user?.role === 'admin';
+  const { canWrite } = usePermissions();
+  // Admission, sortie et transfert d'un corps : droit d'écriture sur la Morgue
+  const isAdmin  = canWrite('morgue');
+  const { fmtDateTime } = useDateFormatter();
 
   const [bodies, setBodies]   = useState<MorgueBody[]>([]);
   const [stats, setStats]     = useState<MorgueStats | null>(null);
@@ -541,15 +555,19 @@ export default function Morgue() {
   const [tab, setTab]         = useState<'admitted' | 'history'>('admitted');
   const [search, setSearch]   = useState('');
   const [showAdmit, setShowAdmit] = useState(false);
+  const [prefill, setPrefill]     = useState<PendingDeath | null>(null);
+  const [pending, setPending]     = useState<PendingDeath[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [res, s] = await Promise.all([
+      const [res, s, pd] = await Promise.all([
         getBodies(),
         isAdmin ? getStats() : Promise.resolve(null),
+        getPendingDeaths().catch(() => [] as PendingDeath[]),
       ]);
       setBodies(res.bodies);
+      setPending(pd);
       if (s) setStats(s);
     } finally { setLoading(false); }
   }, [isAdmin]);
@@ -587,7 +605,7 @@ export default function Morgue() {
           <p style={{ margin: '3px 0 0', fontSize: 13, color: 'var(--neutral-500)' }}>Gestion des corps et certificats de décès</p>
         </div>
         {(isAdmin || user?.role === 'staff') && (
-          <Button variant="primary" icon="plus" onClick={() => setShowAdmit(true)}>Enregistrer un corps</Button>
+          <Button variant="primary" icon="plus" onClick={() => { setPrefill(null); setShowAdmit(true); }}>Enregistrer un corps</Button>
         )}
       </div>
 
@@ -616,6 +634,50 @@ export default function Morgue() {
       </div>
 
       <div style={{ flex: 1, overflowY: 'auto', padding: '20px 28px' }}>
+        {/* Décès déclarés aux urgences et non encore enregistrés */}
+        {tab === 'admitted' && pending.length > 0 && (
+          <div style={{ marginBottom: 16, borderRadius: 12, border: '1px solid var(--primary-100)', background: 'var(--primary-50)', overflow: 'hidden' }}>
+            <div style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10 }}>
+              <Icon name="alert" size={16} color="var(--primary-700)"/>
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--primary-800)' }}>
+                {pending.length} décès à enregistrer
+              </span>
+              <span style={{ fontSize: 12.5, color: 'var(--primary-700)' }}>
+                — prononcés aux urgences, corps non pris en charge
+              </span>
+            </div>
+            <div style={{ background: 'white' }}>
+              {pending.map(d => (
+                <div key={d._id} style={{ padding: '11px 16px', borderTop: '1px solid var(--primary-100)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                  <div style={{ flex: 1, minWidth: 220 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--neutral-900)' }}>
+                      {d.linkedPatient
+                        ? `${d.linkedPatient.user.lastName} ${d.linkedPatient.user.firstName}`
+                        : d.patientName}
+                      {d.patientAge ? <span style={{ fontWeight: 400, color: 'var(--neutral-500)', marginLeft: 8, fontSize: 12.5 }}>{d.patientAge} ans</span> : null}
+                    </div>
+                    <div style={{ fontSize: 12.5, color: 'var(--neutral-600)', marginTop: 2 }}>
+                      {d.diagnosisRetenu ?? d.motif}
+                      {d.dischargedAt ? ` · décès le ${fmtDateTime(d.dischargedAt)}` : ''}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--neutral-500)', marginTop: 2 }}>
+                      {d.linkedPatient
+                        ? `Dossier ${d.linkedPatient.patientId ?? '—'}`
+                        : 'Aucun dossier patient lié'}
+                      {d.assignedDoctor ? ` · Dr ${d.assignedDoctor.user.firstName} ${d.assignedDoctor.user.lastName}` : ''}
+                    </div>
+                  </div>
+                  {(isAdmin || user?.role === 'staff') && (
+                    <Button variant="primary" size="sm" icon="plus" onClick={() => { setPrefill(d); setShowAdmit(true); }}>
+                      Enregistrer le corps
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Alerte séjour prolongé */}
         {tab === 'admitted' && bodies.filter(b => b.status === 'admitted' && daysIn(b.admittedAt) >= 5).length > 0 && (
           <div style={{ padding: '12px 16px', background: '#fef2f2', borderRadius: 10, border: '1px solid #fca5a5', marginBottom: 16, display: 'flex', gap: 10, alignItems: 'center' }}>
@@ -655,8 +717,13 @@ export default function Morgue() {
       {showAdmit && (
         <AdmitModal
           doctors={doctors}
-          onClose={() => setShowAdmit(false)}
-          onAdmitted={b => { setBodies(prev => [b, ...prev]); setShowAdmit(false); }}
+          prefill={prefill}
+          onClose={() => { setShowAdmit(false); setPrefill(null); }}
+          onAdmitted={(b, fromEmergency) => {
+            setBodies(prev => [b, ...prev]);
+            if (fromEmergency) setPending(prev => prev.filter(d => d._id !== fromEmergency));
+            setShowAdmit(false); setPrefill(null);
+          }}
         />
       )}
     </div>

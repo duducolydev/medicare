@@ -5,6 +5,9 @@ import {
   getPlanningStaff, getWeekSummary,
 } from '../controllers/planning.controller';
 
+import { validate } from '../middlewares/validate.middleware';
+import { createShiftSchema, updateShiftSchema } from '../validators/hr.validators';
+
 const router = Router();
 router.use(authenticate);
 
@@ -14,8 +17,8 @@ router.get('/shifts/week',  authorize('admin', 'doctor', 'staff'), getWeekSummar
 
 // Gardes
 router.get   ('/shifts',     authorize('admin', 'doctor', 'staff'), getShifts);
-router.post  ('/shifts',     authorize('admin', 'staff'),           createShift);
-router.patch ('/shifts/:id', authorize('admin', 'staff'),           updateShift);
+router.post  ('/shifts',     authorize('admin', 'staff'),           validate({ body: createShiftSchema }), createShift);
+router.patch ('/shifts/:id', authorize('admin', 'staff'),           validate({ body: updateShiftSchema }), updateShift);
 router.delete('/shifts/:id', authorize('admin'),                    deleteShift);
 
 export default router;

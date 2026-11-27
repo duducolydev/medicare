@@ -18,6 +18,13 @@ export interface PrescriptionRow {
   frequency:     string;
   duration:      string;
   instructions?: string;
+  /** Médicament du catalogue Pharmacie — permet la délivrance depuis l'ordonnance.
+   *  Absent = prescription saisie en texte libre. */
+  drug?:         string | { _id: string; name: string } | null;
+  /** Quantité à délivrer, dans l'unité du médicament */
+  quantity?:     number;
+  /** Renseignés par la Pharmacie une fois la ligne délivrée */
+  dispensedAt?:  string;
 }
 
 export interface ConsultationPayload {

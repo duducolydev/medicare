@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../services/api';
-import { useAuth } from '../context/AuthContext';
+import { usePermissions } from '../hooks/usePermissions';
+import { useDateFormatter } from '../context/SettingsContext';
 import Topbar from '../components/layout/Topbar';
-import { Button, Icon, Avatar, Badge } from '../components/ui';
+import { Button, Icon, Avatar } from '../components/ui';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -55,9 +56,6 @@ function toISO(d: Date): string { return d.toISOString().slice(0, 10); }
 const FR_DAYS  = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
 const FR_MONTH = ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
 
-function fmtDay(d: Date): string {
-  return `${FR_DAYS[d.getDay() === 0 ? 6 : d.getDay() - 1]} ${d.getDate()}`;
-}
 
 function fmtWeekLabel(monday: Date): string {
   const sunday = addDays(monday, 6);
@@ -130,6 +128,7 @@ interface ShiftFormProps {
 }
 
 const ShiftModal: React.FC<ShiftFormProps> = ({ state, allStaff, departments, canPickStaff, onClose, onSaved }) => {
+  const { fmtDate } = useDateFormatter();
   const s = state.shift;
 
   const [staffId,   setStaffId]   = useState(s?.staff._id  ?? state.preStaff?._id ?? '');
@@ -190,7 +189,7 @@ const ShiftModal: React.FC<ShiftFormProps> = ({ state, allStaff, departments, ca
             <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: 'var(--neutral-900)', letterSpacing: '-0.02em' }}>
               {state.mode === 'create' ? 'Ajouter une garde' : 'Modifier la garde'}
             </h3>
-            {state.preDate && <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--neutral-500)' }}>{new Date(state.preDate + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</p>}
+            {state.preDate && <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--neutral-500)' }}>{fmtDate(state.preDate + 'T12:00:00')}</p>}
           </div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--neutral-400)', padding: 4 }}>
             <Icon name="x" size={20}/>
@@ -299,7 +298,7 @@ const ShiftModal: React.FC<ShiftFormProps> = ({ state, allStaff, departments, ca
         <div style={{ marginTop: 22, display: 'flex', gap: 10, justifyContent: 'space-between' }}>
           <div>
             {state.mode === 'edit' && (
-              <Button variant="danger-soft" size="sm" icon="trash" loading={loading} onClick={del}>
+              <Button variant="danger" size="sm" icon="trash" loading={loading} onClick={del}>
                 Supprimer
               </Button>
             )}
@@ -319,8 +318,9 @@ const ShiftModal: React.FC<ShiftFormProps> = ({ state, allStaff, departments, ca
 // ── Page principale ───────────────────────────────────────────────────────────
 
 export default function Planning() {
-  const { user } = useAuth();
-  const isAdmin  = user?.role === 'admin' || user?.role === 'staff';
+  const { canWrite } = usePermissions();
+  // Créer ou déplacer une garde suit le droit d'écriture sur le Planning
+  const isAdmin  = canWrite('planning');
 
   // Données de référence
   const [allStaff,    setAllStaff]    = useState<StaffMember[]>([]);

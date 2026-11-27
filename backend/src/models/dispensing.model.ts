@@ -35,7 +35,7 @@ const DispensingSchema = new Schema<IDispensing>({
   dispensingNumber: { type: String, required: true, unique: true },
   patient:          { type: Schema.Types.ObjectId, ref: 'Patient', required: true },
   dispensedBy:      { type: Schema.Types.ObjectId, ref: 'User',    required: true },
-  consultation:     { type: Schema.Types.ObjectId, ref: 'Consultation' },
+  consultation:     { type: Schema.Types.ObjectId, ref: 'MedicalRecord' },
   emergency:        { type: Schema.Types.ObjectId, ref: 'Emergency' },
   items:            [DispensingItemSchema],
   totalAmount:      { type: Number, required: true, min: 0 },

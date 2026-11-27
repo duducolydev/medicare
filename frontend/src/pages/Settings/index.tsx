@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useSettings } from '../../context/SettingsContext';
 import Icon from '../../components/ui/Icon';
 import Topbar from '../../components/layout/Topbar';

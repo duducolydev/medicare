@@ -1,0 +1,12 @@
+node_modules
+dist
+uploads
+backups
+.env
+.env.*
+!.env.example
+*.pem
+*.log
+seed_*.txt
+Dockerfile
+.dockerignore

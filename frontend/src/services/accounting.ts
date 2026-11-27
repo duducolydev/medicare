@@ -1,7 +1,10 @@
 import { api } from './api';
 
 export type TransactionType   = 'income' | 'expense';
-export type PaymentMethod     = 'cash' | 'bank_transfer' | 'check' | 'orange_money' | 'wave' | 'card';
+export type PaymentMethod     = 'cash' | 'bank_transfer' | 'check' | 'orange_money' | 'wave' | 'card'
+                              | 'mobile_money' | 'insurance' | 'other';
+/** Module ayant généré l'écriture ; absent pour une saisie manuelle. */
+export type SourceModule      = 'facturation' | 'approvisionnement';
 export type TransactionStatus = 'pending' | 'validated' | 'cancelled';
 
 export interface Transaction {
@@ -14,11 +17,12 @@ export interface Transaction {
   date:              string;
   paymentMethod:     PaymentMethod;
   reference?:        string;
+  sourceModule?:     SourceModule;
   status:            TransactionStatus;
   notes?:            string;
   validatedBy?:      { _id: string; firstName: string; lastName: string };
   validatedAt?:      string;
-  patient?:          { _id: string; patientNumber?: string; user: { firstName: string; lastName: string } };
+  patient?:          { _id: string; patientId?: string; user: { firstName: string; lastName: string } };
   doctor?:           { _id: string; specialty: string; user: { firstName: string; lastName: string } };
   department?:       { _id: string; name: string; code: string };
   createdBy:         { _id: string; firstName: string; lastName: string };
@@ -57,6 +61,19 @@ export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
   orange_money:  'Orange Money',
   wave:          'Wave',
   card:          'Carte bancaire',
+  mobile_money:  'Mobile Money',
+  insurance:     'Assurance',
+  other:         'Autre',
+};
+
+/** Moyens proposés à la saisie manuelle (les autres viennent d'un autre module). */
+export const MANUAL_PAYMENT_METHODS: PaymentMethod[] = [
+  'cash', 'bank_transfer', 'check', 'orange_money', 'wave', 'card',
+];
+
+export const SOURCE_MODULE_LABEL: Record<SourceModule, string> = {
+  facturation:       'Facturation',
+  approvisionnement: 'Approvisionnement',
 };
 
 export async function getStats(): Promise<AccountingStats> {
@@ -72,7 +89,8 @@ export async function getSummary(): Promise<{ months: MonthlySummary[] }> {
 export async function getTransactions(params?: {
   type?: string; status?: string; category?: string; paymentMethod?: string;
   dateFrom?: string; dateTo?: string; patient?: string; doctor?: string; department?: string;
-}): Promise<{ transactions: Transaction[] }> {
+  page?: number; limit?: number;
+}): Promise<{ transactions: Transaction[]; total: number; page: number; totalPages: number }> {
   const { data } = await api.get('/accounting', { params });
   return data;
 }

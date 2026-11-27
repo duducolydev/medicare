@@ -153,7 +153,7 @@ const Profile: React.FC = () => {
       setExperience(doc.experience?.toString() ?? '');
       setConsultFee(doc.consultationFee?.toString() ?? '');
       setTeleconsFee(doc.teleconsultationFee?.toString() ?? '');
-      setDepartment((doc.department as any)?._id ?? (doc.department as string) ?? '');
+      setDepartment((doc.department as any)?._id ?? (doc.department as unknown as string) ?? '');
       setAvailability(doc.availability ?? []);
       setDepts(deptRes.departments ?? []);
     }).catch(console.error);

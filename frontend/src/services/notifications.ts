@@ -2,6 +2,7 @@ import { api } from './api';
 
 export type NotifType =
   | 'emergency_new'
+  | 'admission_request'
   | 'lab_result'
   | 'appointment_new'
   | 'appointment_cancelled'
@@ -13,6 +14,7 @@ export type NotifType =
   | 'leave_requested'
   | 'leave_approved'
   | 'leave_rejected'
+  | 'death_declared'
   | 'info';
 
 export interface AppNotification {

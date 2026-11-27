@@ -39,6 +39,10 @@ const Equipements        = lazy(() => import('./pages/Equipements'));
 const Bloc               = lazy(() => import('./pages/Bloc'));
 const Maternite          = lazy(() => import('./pages/Maternite'));
 const Comptabilite       = lazy(() => import('./pages/Comptabilite'));
+const Caisse             = lazy(() => import('./pages/Caisse'));
+const Assurances         = lazy(() => import('./pages/Assurances'));
+const Admissions         = lazy(() => import('./pages/Admissions'));
+const Rapports           = lazy(() => import('./pages/Rapports'));
 const Transport          = lazy(() => import('./pages/Transport'));
 const Messagerie         = lazy(() => import('./pages/Messagerie'));
 
@@ -69,8 +73,8 @@ export const router = createBrowserRouter([
         ],
       },
 
-      // Portail patient
-      { path: 'portal', element: wrap(<Portal />) },
+      // Portail patient — inaccessible si le module est désactivé
+      { path: 'portal', element: wrap(<ModuleGuard module="portailPatient" audience="public"><Portal /></ModuleGuard>) },
 
       // Zone clinique protégée (auth + rôle)
       {
@@ -105,17 +109,21 @@ export const router = createBrowserRouter([
 
           // Modules administratifs
           { path: 'billing',         element: wrap(<ModuleGuard module="facturation">     <Facturation /></ModuleGuard>) },
+          { path: 'caisse',          element: wrap(<ModuleGuard module="paiements">       <Caisse /></ModuleGuard>) },
+          { path: 'assurances',      element: wrap(<ModuleGuard module="assurances">      <Assurances /></ModuleGuard>) },
           { path: 'approvisionnement', element: wrap(<ModuleGuard module="approvisionnement"><Approvisionnement /></ModuleGuard>) },
 
           // Modules RH
           { path: 'staff',              element: wrap(<ModuleGuard module="personnel">       <Staff /></ModuleGuard>) },
           { path: 'planning',           element: wrap(<ModuleGuard module="planning">        <Planning /></ModuleGuard>) },
+          { path: 'admissions',         element: wrap(<ModuleGuard module="admissions">      <Admissions /></ModuleGuard>) },
           { path: 'hospitalisation',    element: wrap(<ModuleGuard module="hospitalisation"> <Hospitalisation /></ModuleGuard>) },
           { path: 'soins',              element: wrap(<ModuleGuard module="soinsInfirmiers"> <SoinsInfirmiers /></ModuleGuard>) },
           { path: 'conges',             element: wrap(<ModuleGuard module="conges">          <CongesAbsences /></ModuleGuard>) },
 
           // Analytique
           { path: 'analytics',       element: wrap(<ModuleGuard module="analytique">      <Analytique /></ModuleGuard>) },
+          { path: 'rapports',        element: wrap(<ModuleGuard module="rapports">        <Rapports /></ModuleGuard>) },
 
           // Profil utilisateur — toujours visible
           { path: 'profile', element: wrap(<Profile />) },

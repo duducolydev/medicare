@@ -6,11 +6,39 @@ import { SupplyItem } from './supply';
 
 export type PurchaseOrderStatus = 'draft' | 'sent' | 'partially_received' | 'received' | 'cancelled';
 
+/** Nature de l'article commandé : consommable ou médicament du catalogue Pharmacie. */
+export type PurchaseItemKind = 'supply' | 'drug';
+
+/** Article commandable, qu'il vienne de l'Approvisionnement ou de la Pharmacie. */
+export interface OrderableItem {
+  _id:       string;
+  name:      string;
+  unit?:     string;
+  reference?: string;
+  category?: string;
+  /** Médicaments uniquement */
+  dosage?:   string;
+  form?:     string;
+  brandName?: string;
+  defaultSalePrice?: number;
+  itemKind?: PurchaseItemKind;
+}
+
 export interface PurchaseOrderItem {
-  item:             SupplyItem;
+  item:             OrderableItem | SupplyItem;
+  itemKind:         PurchaseItemKind;
   quantityOrdered:  number;
   quantityReceived: number;
   unitPrice:        number;
+}
+
+/** Ligne de réception. Les champs de lot ne concernent que les médicaments. */
+export interface ReceiveLine {
+  itemId:           string;
+  quantityReceived: number;
+  batchNumber?:     string;
+  expirationDate?:  string;
+  unitSalePrice?:   number;
 }
 
 export interface PurchaseOrder {
@@ -46,14 +74,14 @@ export const getPurchaseOrderById = (id: string) =>
 
 export const createPurchaseOrder = (data: {
   supplierId:    string;
-  items:         { itemId: string; quantityOrdered: number; unitPrice: number }[];
+  items:         { itemId: string; itemKind?: PurchaseItemKind; quantityOrdered: number; unitPrice: number }[];
   expectedDate?: string;
   notes?:        string;
 }) => api.post('/purchase-orders', data).then(r => r.data as { order: PurchaseOrder });
 
 export const updatePurchaseOrder = (id: string, data: {
   supplierId?:   string;
-  items?:        { itemId: string; quantityOrdered: number; unitPrice: number }[];
+  items?:        { itemId: string; itemKind?: PurchaseItemKind; quantityOrdered: number; unitPrice: number }[];
   expectedDate?: string;
   notes?:        string;
 }) => api.patch(`/purchase-orders/${id}`, data).then(r => r.data as { order: PurchaseOrder });
@@ -61,7 +89,7 @@ export const updatePurchaseOrder = (id: string, data: {
 export const sendPurchaseOrder = (id: string) =>
   api.post(`/purchase-orders/${id}/send`).then(r => r.data as { order: PurchaseOrder });
 
-export const receivePurchaseOrder = (id: string, items: { itemId: string; quantityReceived: number }[]) =>
+export const receivePurchaseOrder = (id: string, items: ReceiveLine[]) =>
   api.post(`/purchase-orders/${id}/receive`, { items }).then(r => r.data as { order: PurchaseOrder });
 
 export const cancelPurchaseOrder = (id: string) =>

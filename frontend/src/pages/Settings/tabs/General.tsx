@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useSettings } from '../../../context/SettingsContext';
 import { api } from '../../../services/api';
-import { Input, Select, Textarea } from '../../../components/ui/Input';
+import { Input, Select } from '../../../components/ui/Input';
 import Button from '../../../components/ui/Button';
 import Card from '../../../components/ui/Card';
 import Icon from '../../../components/ui/Icon';
@@ -28,8 +28,8 @@ export default function TabGeneral() {
 
   useEffect(() => { setForm({ ...settings }); }, [settings]);
 
-  const set = (key: string, value: unknown) => setForm(f => ({ ...f, [key]: value }));
-  const setAddr = (key: string, value: string) => setForm(f => ({ ...f, address: { ...f.address, [key]: value } }));
+  const set = (key: string, value: unknown) => setForm(f => ({ ...f, [key]: value }) as typeof f);
+  const setAddr = (key: string, value: string) => setForm(f => ({ ...f, address: { ...f.address, [key]: value } }) as typeof f);
 
   const handleLogo = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

@@ -18,6 +18,8 @@ export interface IDelivery extends Document {
   complications?: string;
   doctor:         Types.ObjectId;
   notes?:         string;
+  /** Honoraires de l'accouchement, utilisés pour la facturation (0 = non facturé) */
+  fee:            number;
   createdBy:      Types.ObjectId;
 }
 
@@ -36,6 +38,7 @@ const schema = new Schema<IDelivery>({
   complications:  { type: String, trim: true },
   doctor:         { type: Schema.Types.ObjectId, ref: 'Doctor', required: true },
   notes:          { type: String, trim: true },
+  fee:            { type: Number, default: 0, min: 0 },
   createdBy:      { type: Schema.Types.ObjectId, ref: 'User', required: true },
 }, { timestamps: true });
 

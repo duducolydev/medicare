@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { api } from '../../../services/api';
 import Badge from '../../../components/ui/Badge';
 import Icon from '../../../components/ui/Icon';
 import Button from '../../../components/ui/Button';
+import { useDateFormatter } from '../../../context/SettingsContext';
 
 interface AuditEntry {
   _id: string;
@@ -40,10 +41,8 @@ const ROLE_TONE: Record<string, 'primary' | 'danger' | 'warning' | 'neutral'> = 
   patient: 'neutral',
 };
 
-const fmtDate = (iso: string) =>
-  new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
-
 export default function TabAuditLog() {
+  const { fmtDateTime: fmtDate } = useDateFormatter();
   const [logs,       setLogs]       = useState<AuditEntry[]>([]);
   const [total,      setTotal]      = useState(0);
   const [page,       setPage]       = useState(1);

@@ -75,7 +75,7 @@ export const LineChart: React.FC<{
   const w = 600, h = height, padL = 30, padR = 10, padT = 10, padB = 24;
   const innerW = w - padL - padR, innerH = h - padT - padB;
   const max = Math.max(...data.flat()) * 1.1;
-  const series = Array.isArray(data[0]) ? data : [data];
+  const series = (Array.isArray(data[0]) ? data : [data]) as number[][];
   const cols = [color, accent];
   return (
     <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height }}>
