@@ -21,6 +21,39 @@ function daysBetween(start: Date, end: Date): number {
 
 function fmt(d: Date): string { return d.toLocaleDateString('fr-FR'); }
 
+/**
+ * Étapes d'agrégation donnant, par agent, les jours de congé payé imputés à
+ * une année civile.
+ *
+ * Sommer `days` comptait le congé entier dans chaque année qu'il touche : un
+ * congé du 28 décembre au 5 janvier retirait ses neuf jours au quota des deux
+ * années, soit quatre jours de droits perdus pour l'agent. Seuls les jours qui
+ * tombent réellement dans l'année sont décomptés, bornes incluses, et la somme
+ * des deux années redonne la durée du congé.
+ */
+function usedDaysByStaff(yearStart: Date, yearEnd: Date, extraMatch: Record<string, unknown> = {}) {
+  return [
+    { $match: {
+      type: 'conge_paye', status: 'approuve',
+      startDate: { $lte: yearEnd }, endDate: { $gte: yearStart },
+      ...extraMatch,
+    } },
+    { $addFields: {
+      daysInYear: {
+        $add: [
+          { $dateDiff: {
+            startDate: { $max: ['$startDate', yearStart] },
+            endDate:   { $min: ['$endDate',   yearEnd] },
+            unit: 'day',
+          } },
+          1,
+        ],
+      },
+    } },
+    { $group: { _id: '$staff', total: { $sum: '$daysInYear' } } },
+  ];
+}
+
 // ── Tableau de bord ───────────────────────────────────────────────────────────
 
 export const getLeaveStats = async (req: Request, res: Response) => {
@@ -240,13 +273,9 @@ export const getMyLeaveBalance = async (req: Request, res: Response) => {
     const yearStart = new Date(year, 0, 1);
     const yearEnd   = new Date(year, 11, 31, 23, 59, 59, 999);
 
-    const used = await LeaveRequest.aggregate([
-      { $match: {
-        staff: new mongoose.Types.ObjectId(user.id), type: 'conge_paye', status: 'approuve',
-        startDate: { $lte: yearEnd }, endDate: { $gte: yearStart },
-      } },
-      { $group: { _id: null, total: { $sum: '$days' } } },
-    ]);
+    const used = await LeaveRequest.aggregate(
+      usedDaysByStaff(yearStart, yearEnd, { staff: new mongoose.Types.ObjectId(user.id) }),
+    );
 
     const usedDays = used[0]?.total ?? 0;
     res.json({ year, quota: ANNUAL_PAID_LEAVE_DAYS, used: usedDays, remaining: Math.max(0, ANNUAL_PAID_LEAVE_DAYS - usedDays) });
@@ -261,10 +290,7 @@ export const getLeaveBalances = async (req: Request, res: Response) => {
 
     const [staffUsers, used] = await Promise.all([
       User.find({ role: { $in: ['doctor', 'staff'] }, isActive: true }).select('firstName lastName avatar role').sort({ lastName: 1 }),
-      LeaveRequest.aggregate([
-        { $match: { type: 'conge_paye', status: 'approuve', startDate: { $lte: yearEnd }, endDate: { $gte: yearStart } } },
-        { $group: { _id: '$staff', total: { $sum: '$days' } } },
-      ]),
+      LeaveRequest.aggregate(usedDaysByStaff(yearStart, yearEnd)),
     ]);
 
     const usedMap = Object.fromEntries(used.map(u => [u._id.toString(), u.total]));

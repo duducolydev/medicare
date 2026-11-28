@@ -1,8 +1,8 @@
 # Tests du backend
 
 Couverture volontairement ciblée sur les chemins où une erreur coûte de
-l'argent ou bloque un patient : facturation, caisse, tiers payant et bureau
-des entrées.
+l'argent, bloque un patient ou laisse un service non couvert : facturation,
+caisse, tiers payant, bureau des entrées, stock et planning.
 
 ```bash
 npm test                 # toutes les suites
@@ -30,12 +30,16 @@ tests dans le conteneur :
 docker compose exec backend sh -lc "MONGODB_URI_TEST=mongodb://mongo:27017/medicare_test npm test"
 ```
 
-## Transactions (dispensation pharmacie)
+## Transactions (dispensation pharmacie, réception de commande)
 
-La dispensation s'exécute dans une transaction MongoDB, ce qui exige un
-**replica set**. Sur une instance simple, ces tests s'annoncent comme ignorés
-dans la sortie (`[ignoré, transactions indisponibles]`) et le reste de la suite
-passe normalement.
+Deux opérations s'exécutent dans une transaction MongoDB, ce qui exige un
+**replica set** : la dispensation de médicaments et la réception d'un bon de
+commande. Sur une instance simple, ces tests s'annoncent comme ignorés dans la
+sortie (`[ignoré, transactions indisponibles]`) et le reste de la suite passe
+normalement.
+
+L'intégration continue démarre un replica set : c'est le seul endroit où
+**toutes** les suites s'exécutent systématiquement.
 
 Pour les exécuter, un replica set mono-nœud jetable suffit :
 
@@ -66,6 +70,9 @@ celle de la production.
 | `validation.test.ts` | contrat des entrées : types, bornes, identifiants, champs inconnus |
 | `pharmacie.test.ts` | catalogue, lots, alertes, dispensation FEFO, annulation |
 | `laboratoire.test.ts` | catalogue, demandes, résultats, cloisonnement médecin/patient |
+| `validation-modules.test.ts` | entrées des quinze modules de la seconde vague, et charges utiles réelles des formulaires |
+| `approvisionnement.test.ts` | commandes fournisseur, réception (stock, lots, annulation transactionnelle), dépense comptable |
+| `rh.test.ts` | décompte et solde des congés, conflits de gardes, cohérence planning/congés |
 | `permissions.test.ts` | matrice des rôles : lecture/écriture, modules voisins, interrupteurs |
 
 ## Conventions

@@ -1,0 +1,112 @@
+name: CI
+
+# Les tests ne protègent que s'ils s'exécutent sans qu'on y pense.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  # Une poussée qui en suit une autre annule la précédente : seul le dernier
+  # état du code mérite d'être vérifié.
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend — types et tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      # Les tests tapent sur une vraie base : les contrôleurs financiers
+      # reposent sur des agrégations et des index qu'un double en mémoire ne
+      # reproduirait pas. Le replica set mono-nœud est indispensable aux
+      # transactions (dispensation de pharmacie, réception de commande) ; sans
+      # lui, ces suites se signalent comme ignorées au lieu de s'exécuter.
+      - name: MongoDB en replica set mono-nœud
+        run: |
+          docker run -d --name mongo -p 27017:27017 mongo:7.0 --replSet rs0 --bind_ip_all
+
+          echo "Attente du serveur…"
+          for _ in $(seq 1 30); do
+            docker exec mongo mongosh --quiet --eval 'db.adminCommand({ ping: 1 })' >/dev/null 2>&1 && break
+            sleep 2
+          done
+
+          # Le membre s'annonce sur 127.0.0.1 : c'est l'adresse par laquelle le
+          # pilote le joindra depuis le runner, via le port publié.
+          docker exec mongo mongosh --quiet --eval \
+            'rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "127.0.0.1:27017" }] })'
+
+          echo "Attente de l'élection du primaire…"
+          for _ in $(seq 1 30); do
+            docker exec mongo mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true && break
+            sleep 2
+          done
+          docker exec mongo mongosh --quiet --eval 'print("replica set prêt : " + rs.status().set)'
+
+      - run: npm ci
+        working-directory: backend
+
+      - name: Compilation TypeScript
+        run: npx tsc --noEmit
+        working-directory: backend
+
+      - name: Tests
+        run: npm test
+        working-directory: backend
+        env:
+          # Avec le replica set, les suites transactionnelles s'exécutent
+          # réellement — c'est le seul endroit où elles tournent.
+          MONGODB_URI_TEST: mongodb://127.0.0.1:27017/medicare_test?replicaSet=rs0
+          JWT_SECRET: ci-secret-medicare-32-caracteres-minimum
+
+      - name: Journal MongoDB en cas d'échec
+        if: failure()
+        run: docker logs --tail 80 mongo
+
+  frontend:
+    name: Frontend — types, tests et build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+        working-directory: frontend
+
+      - name: Tests de rendu
+        run: npm test
+        working-directory: frontend
+
+      # `build` enchaîne `tsc` puis `vite build` : la compilation est donc
+      # vérifiée ici, sur la configuration de production.
+      - name: Build de production
+        run: npm run build
+        working-directory: frontend
+
+  docker:
+    name: Pile Docker — construction des images
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # La pile est le mode de livraison du projet : un Dockerfile cassé est
+      # aussi bloquant qu'un test rouge, et ne se voit pas autrement.
+      - name: Construction des images
+        run: docker compose build
+        env:
+          JWT_SECRET: ci-secret-medicare-32-caracteres-minimum
