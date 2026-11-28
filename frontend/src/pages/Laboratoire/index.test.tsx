@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { renderPage, mockUser } from '../test/harness';
+import { renderPage, mockUser } from '../../test/harness';
 
 /**
  * Écran Laboratoire — filet posé avant le découpage du fichier.
@@ -14,18 +14,18 @@ import { renderPage, mockUser } from '../test/harness';
  */
 
 const authState = vi.hoisted(() => ({ user: null as any }));
-vi.mock('../context/AuthContext', () => ({
+vi.mock('../../context/AuthContext', () => ({
   useAuth: () => ({ user: authState.user, hasPermission: () => true }),
 }));
 
-vi.mock('../hooks/usePermissions', () => ({
+vi.mock('../../hooks/usePermissions', () => ({
   usePermissions: () => ({
     can: () => true, canView: () => true, canCreate: () => true,
     canEdit: () => true, canDelete: () => true, canExport: () => true, canWrite: () => true,
   }),
 }));
 
-vi.mock('../context/SettingsContext', () => ({
+vi.mock('../../context/SettingsContext', () => ({
   useCurrencySymbol: () => 'FCFA',
   useDateFormatter: () => ({
     fmtDate:     (d?: string) => (d ? new Date(d).toLocaleDateString('fr-FR') : '—'),
@@ -45,12 +45,12 @@ const lab = vi.hoisted(() => ({
   createLabTest:           vi.fn(),
   updateLabTest:           vi.fn(),
 }));
-vi.mock('../services/laboratory', () => lab);
-vi.mock('../services/patients', () => ({ adminGetAllPatients: vi.fn(async () => ({ patients: [] })) }));
-vi.mock('../services/api', () => ({ api: { get: vi.fn(async () => ({ data: { doctors: [] } })) } }));
-vi.mock('../lib/confirm', () => ({ confirmAction: vi.fn(async () => true) }));
+vi.mock('../../services/laboratory', () => lab);
+vi.mock('../../services/patients', () => ({ adminGetAllPatients: vi.fn(async () => ({ patients: [] })) }));
+vi.mock('../../services/api', () => ({ api: { get: vi.fn(async () => ({ data: { doctors: [] } })) } }));
+vi.mock('../../lib/confirm', () => ({ confirmAction: vi.fn(async () => true) }));
 
-import Laboratoire from './Laboratoire';
+import Laboratoire from './index';
 
 // ── Jeux de données ───────────────────────────────────────────────────────────
 

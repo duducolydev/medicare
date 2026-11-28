@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { renderPage, mockUser } from '../test/harness';
+import { renderPage, mockUser } from '../../test/harness';
 
 /**
  * Écran Facturation — filet posé avant le découpage du fichier.
@@ -13,11 +13,11 @@ import { renderPage, mockUser } from '../test/harness';
  */
 
 const authState = vi.hoisted(() => ({ user: null as any }));
-vi.mock('../context/AuthContext', () => ({
+vi.mock('../../context/AuthContext', () => ({
   useAuth: () => ({ user: authState.user, hasPermission: () => true }),
 }));
 
-vi.mock('../context/SettingsContext', () => ({
+vi.mock('../../context/SettingsContext', () => ({
   useCurrencySymbol: () => 'FCFA',
   useDateFormatter: () => ({
     fmtDate:     (d?: string) => (d ? new Date(d).toLocaleDateString('fr-FR') : '—'),
@@ -44,25 +44,25 @@ const billing = vi.hoisted(() => ({
   getPatientInvoices: vi.fn(),
   downloadInvoicePdf: vi.fn(),
 }));
-vi.mock('../services/billing', () => billing);
+vi.mock('../../services/billing', () => billing);
 
-vi.mock('../services/payments', () => ({
+vi.mock('../../services/payments', () => ({
   createPayment: vi.fn(), getPayments: vi.fn(async () => ({ payments: [] })),
   getOpenSession: vi.fn(async () => ({ session: null })),
 }));
-vi.mock('../services/consultations', () => ({ getConsultations: vi.fn(async () => ({ records: [] })) }));
-vi.mock('../services/laboratory',    () => ({ getLabRequests: vi.fn(async () => ({ requests: [] })) }));
-vi.mock('../services/pharmacy',      () => ({ getPatientDispensings: vi.fn(async () => ({ dispensings: [] })) }));
-vi.mock('../services/hospitalisation', () => ({ getAdmissions: vi.fn(async () => ({ admissions: [] })) }));
-vi.mock('../services/bloc',          () => ({ getInterventions: vi.fn(async () => ({ interventions: [] })) }));
-vi.mock('../services/imaging',       () => ({ getPatientImagingHistory: vi.fn(async () => ({ requests: [] })) }));
-vi.mock('../services/maternite',     () => ({ getDeliveries: vi.fn(async () => ({ deliveries: [] })) }));
-vi.mock('../services/patients',      () => ({ adminGetAllPatients: vi.fn(async () => ({ patients: [] })) }));
-vi.mock('../services/insurance',     () => ({ getInsurers: vi.fn(async () => ({ insurers: [] })) }));
-vi.mock('../utils/csv',              () => ({ exportCSV: vi.fn(), csvFilename: () => 'export.csv' }));
-vi.mock('../lib/confirm',            () => ({ confirmAction: vi.fn(async () => true) }));
+vi.mock('../../services/consultations', () => ({ getConsultations: vi.fn(async () => ({ records: [] })) }));
+vi.mock('../../services/laboratory',    () => ({ getLabRequests: vi.fn(async () => ({ requests: [] })) }));
+vi.mock('../../services/pharmacy',      () => ({ getPatientDispensings: vi.fn(async () => ({ dispensings: [] })) }));
+vi.mock('../../services/hospitalisation', () => ({ getAdmissions: vi.fn(async () => ({ admissions: [] })) }));
+vi.mock('../../services/bloc',          () => ({ getInterventions: vi.fn(async () => ({ interventions: [] })) }));
+vi.mock('../../services/imaging',       () => ({ getPatientImagingHistory: vi.fn(async () => ({ requests: [] })) }));
+vi.mock('../../services/maternite',     () => ({ getDeliveries: vi.fn(async () => ({ deliveries: [] })) }));
+vi.mock('../../services/patients',      () => ({ adminGetAllPatients: vi.fn(async () => ({ patients: [] })) }));
+vi.mock('../../services/insurance',     () => ({ getInsurers: vi.fn(async () => ({ insurers: [] })) }));
+vi.mock('../../utils/csv',              () => ({ exportCSV: vi.fn(), csvFilename: () => 'export.csv' }));
+vi.mock('../../lib/confirm',            () => ({ confirmAction: vi.fn(async () => true) }));
 
-import Facturation from './Facturation';
+import Facturation from './index';
 
 // ── Jeux de données ───────────────────────────────────────────────────────────
 
@@ -142,7 +142,7 @@ describe('Écran Facturation', () => {
 
     // Le filtrage est délégué au serveur : la requête doit repartir
     await waitFor(() => expect(billing.getInvoices).toHaveBeenCalled());
-    expect(billing.getInvoices.mock.calls.at(-1)?.[0]).toMatchObject({ status: 'paid' });
+    expect(billing.getInvoices.mock.calls[billing.getInvoices.mock.calls.length - 1][0]).toMatchObject({ status: 'paid' });
   });
 
   it('recherche une facture par numéro ou patient', async () => {

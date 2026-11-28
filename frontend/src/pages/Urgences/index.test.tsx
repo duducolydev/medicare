@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { renderPage, mockUser } from '../test/harness';
+import { renderPage, mockUser } from '../../test/harness';
 
 /**
  * Écran Urgences — filet posé avant le découpage du fichier.
@@ -14,18 +14,18 @@ import { renderPage, mockUser } from '../test/harness';
  */
 
 const authState = vi.hoisted(() => ({ user: null as any }));
-vi.mock('../context/AuthContext', () => ({
+vi.mock('../../context/AuthContext', () => ({
   useAuth: () => ({ user: authState.user, hasPermission: () => true }),
 }));
 
-vi.mock('../hooks/usePermissions', () => ({
+vi.mock('../../hooks/usePermissions', () => ({
   usePermissions: () => ({
     can: () => true, canView: () => true, canCreate: () => true,
     canEdit: () => true, canDelete: () => true, canExport: () => true, canWrite: () => true,
   }),
 }));
 
-vi.mock('../context/SettingsContext', () => ({
+vi.mock('../../context/SettingsContext', () => ({
   useCurrencySymbol: () => 'FCFA',
   useDateFormatter: () => ({
     fmtDate:     (d?: string) => (d ? new Date(d).toLocaleDateString('fr-FR') : '—'),
@@ -45,15 +45,15 @@ const emergency = vi.hoisted(() => ({
   promoteToPatient:         vi.fn(),
   getPatientEmergencies:    vi.fn(),
 }));
-vi.mock('../services/emergency', () => emergency);
-vi.mock('../services/staff',    () => ({ adminGetAllDoctors: vi.fn(async () => ({ doctors: [] })) }));
-vi.mock('../services/patients', () => ({ adminGetAllPatients: vi.fn(async () => ({ patients: [] })) }));
-vi.mock('../services/hospitalisation', () => ({ createAdmission: vi.fn() }));
-vi.mock('../services/rooms',    () => ({ getAvailableRooms: vi.fn(async () => ({ rooms: [] })) }));
-vi.mock('../services/morgue',   () => ({ admitBody: vi.fn() }));
-vi.mock('../lib/confirm',       () => ({ confirmDelete: vi.fn(async () => true) }));
+vi.mock('../../services/emergency', () => emergency);
+vi.mock('../../services/staff',    () => ({ adminGetAllDoctors: vi.fn(async () => ({ doctors: [] })) }));
+vi.mock('../../services/patients', () => ({ adminGetAllPatients: vi.fn(async () => ({ patients: [] })) }));
+vi.mock('../../services/hospitalisation', () => ({ createAdmission: vi.fn() }));
+vi.mock('../../services/rooms',    () => ({ getAvailableRooms: vi.fn(async () => ({ rooms: [] })) }));
+vi.mock('../../services/morgue',   () => ({ admitBody: vi.fn() }));
+vi.mock('../../lib/confirm',       () => ({ confirmDelete: vi.fn(async () => true) }));
 
-import Urgences from './Urgences';
+import Urgences from './index';
 
 // ── Jeux de données ───────────────────────────────────────────────────────────
 
@@ -156,7 +156,7 @@ describe('Écran Urgences', () => {
     await userEvent.type(dateInput, '2026-11-01');
 
     await waitFor(() => expect(emergency.getEmergencies).toHaveBeenCalled());
-    expect(emergency.getEmergencies.mock.calls.at(-1)?.[0]).toMatchObject({ dateFrom: '2026-11-01' });
+    expect(emergency.getEmergencies.mock.calls[emergency.getEmergencies.mock.calls.length - 1][0]).toMatchObject({ dateFrom: '2026-11-01' });
   });
 
   it('ouvre le formulaire de nouveau passage', async () => {
