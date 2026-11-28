@@ -20,6 +20,10 @@ npm run test:ui       # interface de Vitest
 | `src/pages/Patients/index.test.tsx` | liste, recherche, ouverture du dossier, assistant de création |
 | `src/pages/Portal/index.test.tsx` | accès au portail, navigation entre sections, profil |
 | `src/pages/Pharmacie/index.test.tsx` | stock, alertes, dispensations, mouvements |
+| `src/pages/Laboratoire/index.test.tsx` | demandes, détail, résultats anormaux, filtres, catalogue |
+| `src/pages/Facturation/index.test.tsx` | factures, lignes, reste dû, filtres, compteurs |
+| `src/pages/Urgences/index.test.tsx` | rangement par colonne, triage, recherche, date |
+| `src/pages/Hospitalisation/index.test.tsx` | séjours, états vides, compteurs, chambres |
 
 ## Conventions
 
@@ -43,3 +47,16 @@ jsdom n'implémente ni `ResizeObserver`, ni `matchMedia`, ni `EventSource`
 (flux temps réel des rendez-vous), ni `scrollIntoView` : `setup.ts` les
 neutralise. Un écran qui en utiliserait un autre ajoutera son bouchon au même
 endroit.
+
+## Deux pièges rencontrés en écrivant ces tests
+
+- **Un sélecteur trop large masque un succès.** Une alternation comme
+  `findByText(/Titre|Patient/)` échoue en « Found multiple elements » alors que
+  l'écran fait exactement ce qu'on attendait. Viser une chaîne précise, et
+  préférer `getAllByText(...)` quand une valeur figure légitimement à deux
+  endroits (une vignette et un onglet, par exemple).
+- **Vérifier si le filtrage est client ou serveur.** `Laboratoire` et
+  `Urgences` filtrent en mémoire — on assied le test sur ce qui disparaît de
+  l'écran. `Facturation` et `Hospitalisation` délèguent au serveur — on
+  vérifie alors que la requête repart avec le bon paramètre, car la liste
+  affichée ne changera pas d'elle-même.
