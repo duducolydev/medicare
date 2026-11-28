@@ -187,8 +187,15 @@ export const ratingSchema = z.object({
 
 // ── Urgences ──────────────────────────────────────────────────────────────────
 
-const EMERGENCY_STATUS = ['waiting', 'in-care', 'observation', 'discharged', 'transferred', 'deceased'] as const;
-const ORIENTATIONS = ['domicile', 'hospitalisation', 'transfert', 'consultation', 'deces'] as const;
+/**
+ * Valeurs reprises du modèle, et non devinées : un passage attend, est pris en
+ * charge, puis sort. Les libellés ici avaient été inventés (`in-care`,
+ * `observation`, `domicile`…) et refusaient en 400 ce que l'écran envoie
+ * réellement — la prise en charge et l'orientation vers le domicile étaient
+ * devenues impossibles.
+ */
+const EMERGENCY_STATUS = ['waiting', 'in-progress', 'discharged'] as const;
+const ORIENTATIONS = ['hospitalisation', 'consultation', 'sortie', 'transfert', 'deces'] as const;
 
 export const createEmergencySchema = z.object({
   patientName:   text('Le nom du patient', 160),
@@ -207,6 +214,10 @@ export const updateEmergencySchema = z.object({
   vitals,
   assignedDoctor:        optionalId('Le médecin'),
   department:            optionalId('Le service'),
+  // Horodatages du parcours : posés par l'agent, qui saisit l'heure réelle
+  // plutôt que celle de l'enregistrement.
+  takenInChargeAt:       optionalDate('L\'heure de prise en charge'),
+  dischargedAt:          optionalDate('L\'heure de sortie'),
   orientation:           optionalEnum('L\'orientation', ORIENTATIONS),
   departmentDestination: optionalId('Le service de destination'),
   diagnosisRetenu:       optionalText('Le diagnostic retenu', 500),

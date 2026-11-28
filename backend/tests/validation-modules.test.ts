@@ -2,6 +2,7 @@ import request from 'supertest';
 import mongoose from 'mongoose';
 import app from '../src/app';
 import { Settings } from '../src/models/settings.model';
+import { Department } from '../src/models/department.model';
 import { Incident } from '../src/models/incident.model';
 import { SupplyItem } from '../src/models/supply-item.model';
 import { Role } from '../src/models/role.model';
@@ -709,6 +710,65 @@ describe('Vitrine', () => {
  * validation les laisse passer.
  */
 describe('Charges utiles réelles des formulaires', () => {
+  /**
+   * Urgences : les deux actions du parcours, reprises telles que l'écran les
+   * envoie. Les valeurs de statut et d'orientation du schéma avaient été
+   * inventées plutôt que reprises du modèle, et refusaient en 400 la prise en
+   * charge comme l'orientation vers le domicile.
+   */
+  describe('Urgences — parcours d\'un passage', () => {
+    const createPassage = () => post('/emergencies', {
+      patientName: 'Awa Sarr', patientAge: 34, patientGender: 'F',
+      triageLevel: 3, motif: 'Douleur thoracique',
+      vitals: { bloodPressure: '150/95', heartRate: 92, temperature: 37.4 },
+      notes: '',
+    });
+
+    it('accepte la prise en charge telle que l\'écran l\'envoie', async () => {
+      const created = await createPassage();
+      expect(created.status).toBe(201);
+
+      const doctor = await createUser('doctor');
+      const dept   = await Department.create({ name: 'Cardiologie', code: `cardio-${Date.now()}` });
+
+      const res = await patch(`/emergencies/${created.body.emergency._id}`, {
+        status:          'in-progress',
+        assignedDoctor:  String(doctor.user._id),
+        department:      String(dept._id),
+        takenInChargeAt: new Date().toISOString(),
+        notes:           'Patient installé en salle 2.',
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.emergency.status).toBe('in-progress');
+    });
+
+    it('accepte l\'orientation vers le domicile telle que l\'écran l\'envoie', async () => {
+      const created = await createPassage();
+
+      const res = await patch(`/emergencies/${created.body.emergency._id}`, {
+        status:           'discharged',
+        orientation:      'sortie',
+        diagnosisRetenu:  'Douleur pariétale bénigne',
+        ordonnanceSortie: 'Paracétamol 1 g si douleur',
+        dischargedAt:     new Date().toISOString(),
+        notes:            '',
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.emergency.orientation).toBe('sortie');
+    });
+
+    it('refuse toujours un statut qui n\'existe pas', async () => {
+      const created = await createPassage();
+
+      const res = await patch(`/emergencies/${created.body.emergency._id}`, { status: 'en-observation' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toMatch(/statut/i);
+    });
+  });
+
   /** Les formulaires gardent leur état en chaînes : un champ non rempli part en `''`. */
   it('accepte un fournisseur sans téléphone ni e-mail renseignés', async () => {
     const res = await post('/suppliers', {
