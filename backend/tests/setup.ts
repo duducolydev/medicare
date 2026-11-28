@@ -23,9 +23,11 @@ if (!process.env.DEBUG_TESTS) {
 }
 
 beforeAll(async () => {
+  // Seule la connexion est enveloppée : une base injoignable et un replica set
+  // incomplet sont deux pannes différentes, et confondre les deux messages
+  // envoie chercher au mauvais endroit.
   try {
     await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 5_000 });
-    await detectTransactions();
   } catch (err) {
     throw new Error(
       `MongoDB injoignable sur ${MONGODB_URI}.\n` +
@@ -33,6 +35,8 @@ beforeAll(async () => {
       `Détail : ${(err as Error).message}`,
     );
   }
+
+  await detectTransactions();
 });
 
 /**
@@ -66,9 +70,27 @@ export async function detectTransactions(): Promise<boolean> {
   } finally {
     await session.endSession();
   }
+  /**
+   * Qui demande un replica set compte sur les transactions.
+   *
+   * Sans ce garde-fou, un replica set mal initialisé laissait la suite passer
+   * au vert en ignorant les vingt-six tests transactionnels — exactement ceux
+   * pour lesquels on l'avait monté. C'est le cas de l'intégration continue :
+   * un silence y vaudrait une fausse assurance.
+   */
+  const uri = process.env.MONGODB_URI_TEST ?? '';
+  if (!txAvailable && /replicaSet=/.test(uri)) {
+    throw new Error(
+      'MONGODB_URI_TEST demande un replica set, mais les transactions sont indisponibles.\n' +
+      'Les suites transactionnelles seraient ignorées sans que rien ne le signale.\n' +
+      'Vérifiez que le replica set est initialisé (rs.initiate) et qu\'un primaire est élu.',
+    );
+  }
+
   if (!txAvailable && !process.env.MONGODB_URI_TEST) {
     console.warn(
-      '[tests] MongoDB en instance simple : les tests de dispensation (transactions) seront signalés comme ignorés.\n' +
+      '[tests] MongoDB en instance simple : les tests transactionnels (dispensation de\n' +
+      '        pharmacie, réception de commande) seront signalés comme ignorés.\n' +
       '        Pour les exécuter : MONGODB_URI_TEST=mongodb://127.0.0.1:27018/medicare_test?replicaSet=rs0',
     );
   }

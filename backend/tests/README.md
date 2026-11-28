@@ -41,6 +41,12 @@ normalement.
 L'intégration continue démarre un replica set : c'est le seul endroit où
 **toutes** les suites s'exécutent systématiquement.
 
+Un garde-fou protège cette garantie : si `MONGODB_URI_TEST` réclame un replica
+set (`replicaSet=`) alors que les transactions sont indisponibles, la suite
+**échoue** au lieu d'ignorer les tests concernés. Sans lui, un replica set mal
+initialisé laissait la CI au vert en écartant silencieusement les vingt-six
+tests pour lesquels on l'avait monté.
+
 Pour les exécuter, un replica set mono-nœud jetable suffit :
 
 ```bash
